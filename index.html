@@ -38716,6 +38716,13 @@ window._puAssign = async function(id, existing) {
   const fields = window._puCollect(existing);
   if (!fields.purchaser_id) { showToast('請先選擇負責人','error'); return; }
   fields.status = '待採購';
+  // 記錄指派時間(作為採購 2 工作天倒數的起算日)
+  fields.assigned_at = new Date().toISOString();
+  // 把「待指派」事件中此筆子任務標為完成,再清掉 assign_event_id
+  if (existing.assign_event_id) {
+    await _puMarkSubtaskDone(existing.assign_event_id, existing.id);
+    fields.assign_event_id = null;
+  }
   const merged = { ...existing, ...fields };
   const calId = await _puSyncCalendar(merged);
   fields.calendar_event_id = calId;
@@ -39274,9 +39281,9 @@ window._puInlinePurchaser = async function(id, sel) {
   if (purId) {
     // 記錄指派時間(作為採購 2 工作天倒數的起算日)
     upd.assigned_at = new Date().toISOString();
-    // 清掉待指派事件
+    // 待指派事件 → 標記此採購子任務「已完成」(不是刪除,讓行事曆看得到被打勾)
     if (r.assign_event_id) {
-      await _puRemoveSubtaskFromEvent(r.assign_event_id, r.id);
+      await _puMarkSubtaskDone(r.assign_event_id, r.id);
       upd.assign_event_id = null;
     }
     // 建採購事件
