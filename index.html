@@ -38260,8 +38260,32 @@ window._puRebuildAllCalendar = async function() {
 
   if (!confirm(`將重建 ${all.length} 筆採購單的行事曆事件 (待指派 / 待採購 / 已採購 / 已到貨)。繼續?`)) return;
 
-  let rebuilt = 0, qcRebuilt = 0, assignRebuilt = 0, errs = 0;
+  let rebuilt = 0, qcRebuilt = 0, assignRebuilt = 0, errs = 0, orphanCleaned = 0;
   showToast(`重建中… 0/${all.length}`, 'info', 2000);
+
+  // 0a) 預先掃一輪所有「待指派」事件,清掉孤兒子任務 — 子任務對應的採購已非「待指派」狀態
+  try {
+    const { data: allAssignEvs } = await db.from('calendar_events').select('*').eq('event_type', 'purchase_assign');
+    const purchaseById = new Map(all.map(x => [x.id, x]));
+    for (const ev of (allAssignEvs||[])) {
+      const subs = ev.subtasks || [];
+      const kept = subs.filter(s => {
+        const p = purchaseById.get(s.purchase_id);
+        if (!p) return false;                    // 採購已不存在
+        return p.status === '待指派';            // 還在待指派才保留
+      });
+      // 標記被移除的那幾個為「完成」而非直接丟掉(讓歷史看得見被打勾)
+      const removedIds = new Set(subs.filter(s => !kept.find(k => k.purchase_id === s.purchase_id)).map(s => s.purchase_id));
+      if (removedIds.size === 0) continue;
+      const finalSubs = subs.map(s => removedIds.has(s.purchase_id) ? { ...s, done: true } : s);
+      const upd = { subtasks: finalSubs };
+      if (finalSubs.length > 0 && finalSubs.every(s => s.done)) {
+        upd.completed_at = new Date().toISOString();
+      }
+      await db.from('calendar_events').update(upd).eq('id', ev.id);
+      orphanCleaned += removedIds.size;
+    }
+  } catch(e) { console.warn('[rebuild orphan assign]', e); }
 
   for (let i = 0; i < all.length; i++) {
     const r = all[i];
@@ -38335,7 +38359,7 @@ window._puRebuildAllCalendar = async function() {
     }
   }
 
-  showToast(`✓ 完成 · 待指派 ${assignRebuilt} · 採購 ${rebuilt} · QC ${qcRebuilt}${errs?` · 失敗 ${errs}`:''}`, 'success', 5000);
+  showToast(`✓ 完成 · 待指派 ${assignRebuilt} · 採購 ${rebuilt} · QC ${qcRebuilt}${orphanCleaned?` · 清理孤兒 ${orphanCleaned}`:''}${errs?` · 失敗 ${errs}`:''}`, 'success', 5000);
   await loadPurchases();
   try { await loadCalendarEvents?.(); } catch(e){}
   renderApp();
