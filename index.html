@@ -39239,26 +39239,48 @@ window._puBatchChangePurchaser = function() {
       const el = document.getElementById('pu-batch-purchaser');
       const pid = el.value || null;
       const pname = pid ? el.selectedOptions[0]?.dataset?.name : null;
-      const upd = { purchaser_id: pid, purchaser_name: pname };
-      // 若有指派,原本是「待指派」的改為「待採購」
+      const rowsSel = (state.data.purchases||[]).filter(x => sel.includes(x.id));
+      let done = 0, calBuilt = 0, assignClosed = 0;
       if (pid) {
-        // 一次撈目前狀態
-        const toReview = (state.data.purchases||[]).filter(x => sel.includes(x.id));
-        const needStatus = toReview.filter(x => x.status === '待指派').map(x => x.id);
-        if (needStatus.length) {
-          await db.from('purchase_requests').update({ ...upd, status:'待採購' }).in('id', needStatus);
-          const others = sel.filter(id => !needStatus.includes(id));
-          if (others.length) await db.from('purchase_requests').update(upd).in('id', others);
-        } else {
-          await db.from('purchase_requests').update(upd).in('id', sel);
+        const nowIso = new Date().toISOString();
+        for (const r of rowsSel) {
+          const upd = { purchaser_id: pid, purchaser_name: pname };
+          // 原本是「待指派」→ 轉「待採購」+ 記指派時間 + 關閉待指派子任務 + 建採購事件
+          if (r.status === '待指派') {
+            upd.status = '待採購';
+            upd.assigned_at = nowIso;
+            // 關掉待指派事件中此筆子任務(標記完成,而非刪除)
+            if (r.assign_event_id) {
+              try { await _puMarkSubtaskDone(r.assign_event_id, r.id); } catch(e){}
+              upd.assign_event_id = null;
+              assignClosed++;
+            }
+            // 建採購事件
+            try {
+              const calId = await _puSyncCalendar({ ...r, ...upd });
+              if (calId) { upd.calendar_event_id = calId; calBuilt++; }
+            } catch(e) { console.warn('[batch assign cal]', e); }
+          } else {
+            // 已經過了待指派 → 單純換人,若已有採購事件就同步
+            if (!r.assigned_at) upd.assigned_at = nowIso;
+            if (r.calendar_event_id) {
+              try { await _puSyncCalendar({ ...r, ...upd }); } catch(e){}
+            }
+          }
+          const { error } = await db.from('purchase_requests').update(upd).eq('id', r.id);
+          if (!error) done++;
         }
       } else {
-        await db.from('purchase_requests').update(upd).in('id', sel);
+        // 清空負責人 → 不做額外動作,保持舊行為
+        const { error } = await db.from('purchase_requests').update({ purchaser_id: null, purchaser_name: null }).in('id', sel);
+        if (!error) done = sel.length;
       }
-      showToast(`✓ 已更新 ${sel.length} 筆`);
+      showToast(`✓ 已更新 ${done} 筆${calBuilt?` · 建行事曆 ${calBuilt}`:''}${assignClosed?` · 關閉待指派 ${assignClosed}`:''}`);
       state.data._puSel = new Set();
       closeModal();
-      await loadPurchases(); renderApp();
+      await loadPurchases();
+      try { await loadCalendarEvents?.(); } catch(e){}
+      renderApp();
     }},
     { label:'取消', onclick: closeModal },
   ]);
