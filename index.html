@@ -32210,16 +32210,27 @@ function renderCalendar() {
       leaveItems.push(item);
       return false;
     });
-    // 解析時段:沒填 start_time → 全天;有填 → 顯示 "(起-迄)" 時段
-    const _leaveSlotText = ev => {
+    // 解析時段:
+    //  · 單日 / 起訖同日 → 用 start_time / end_time
+    //  · 多日跨日事件 → 起點用 start_time~18、終點用 09~end_time、中段 '全'
+    //  · 若整個工作日(≤09 ~ ≥18)都包含 → '全'
+    const _leaveSlotText = (ev, cellDate) => {
+      const sd = ev.start_date || '';
+      const ed = ev.end_date || ev.start_date || '';
       const s = ev.start_time || '';
       const e = ev.end_time || '';
-      if (!s) return '全';
-      const sh = parseInt(s.slice(0,2));
-      const eh = e ? parseInt(e.slice(0,2)) : null;
-      if (!isNaN(sh) && eh != null && !isNaN(eh)) return `${sh}-${eh}`;
-      if (!isNaN(sh)) return `${sh}+`;
-      return '全';
+      const isStartDay = cellDate === sd;
+      const isEndDay   = cellDate === ed;
+      // 無任何時間 → 全天
+      if (!s && !e) return '全';
+      // 多日中段
+      if (!isStartDay && !isEndDay) return '全';
+      let sh = isStartDay && s ? parseInt(s.slice(0,2)) : 9;
+      let eh = isEndDay   && e ? parseInt(e.slice(0,2)) : 18;
+      if (isNaN(sh)) sh = 9;
+      if (isNaN(eh)) eh = 18;
+      if (sh <= 9 && eh >= 18) return '全';
+      return `${sh}-${eh}`;
     };
     // 取名字:assignee_ids[0] / assigned_to → users 表 → 名(去掉姓,2 字)
     const _userName = id => (state.data.users||[]).find(u=>u.id===id)?.name || '';
@@ -32239,7 +32250,7 @@ function renderCalendar() {
       leaveItems.forEach(item => {
         const ev = item.ev;
         const ids = Array.isArray(ev.assignee_ids) && ev.assignee_ids.length ? ev.assignee_ids : (ev.assigned_to ? [ev.assigned_to] : []);
-        const slot = _leaveSlotText(ev);
+        const slot = _leaveSlotText(ev, ds);
         if (ids.length) {
           ids.forEach(uid => {
             const name = _userName(uid);
