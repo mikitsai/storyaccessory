@@ -26660,11 +26660,13 @@ async function loadJournal() {
 // ═══════════════════════════════════════════
 // 體驗預約
 // ═══════════════════════════════════════════
-// 每30分鐘一格，13:00 ～ 18:30
+// 每30分鐘一格，對外開放 14:00 ～ 18:30(含 18:00/18:30 兩格預設鎖定,人工情況可開)
 const BOOKING_SLOTS = [
-  '13:00','13:30','14:00','14:30','15:00','15:30',
+  '14:00','14:30','15:00','15:30',
   '16:00','16:30','17:00','17:30','18:00','18:30'
 ];
+// 預設「不主動對外開放」的時段(人工情況可視情況鬆綁)
+const BOOKING_SLOTS_LOCKED_DEFAULT = new Set(['18:00','18:30']);
 
 // 取得時段結束時間（+30分）
 function _slotEnd(slot) {
@@ -26950,9 +26952,7 @@ function _renderBookingWeek(bd, today) {
                 const bks = bookingMap[key] || [];
                 const sisterBks = bookingMap[sisterKey] || [];
                 const activeHere   = bks.filter(b => b.status !== '已取消');
-                const activeSister = sisterBks.filter(b => b.status !== '已取消');
                 const isDirectBooked  = activeHere.length > 0;
-                const isSisterBlocked = !isDirectBooked && activeSister.length > 0;
                 const isPast = d < today;
                 const isHolidayDay = records.some(r => r.booking_date === d && r.source === '公休日' && r.status !== '已取消');
                 const isMonRule = !isDirectBooked && dow2===1 && slotHour < 16;
@@ -26963,11 +26963,6 @@ function _renderBookingWeek(bd, today) {
                 if (isHolidayDay && !isDirectBooked) {
                   return `<td style="padding:5px;vertical-align:middle;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:#fef3f3">
                     <div style="text-align:center;font-size:10px;color:#ef9a9a;padding:6px 0">公休</div>
-                  </td>`;
-                }
-                if (isSisterBlocked) {
-                  return `<td style="padding:5px;vertical-align:middle;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:#f9fafb">
-                    <div style="text-align:center;font-size:10px;color:#bbb;padding:6px 0">同時段已滿</div>
                   </td>`;
                 }
                 if (isMonRule) {
@@ -27192,9 +27187,8 @@ window.modalAddBooking = async function(defaultDate = '', defaultSlot = '') {
       const s = slotSel.value;
       if (!d || !s) return;
       const records = state.data.booking?.records || [];
-      const sister = _sisterSlot(s);
       const hasConflict = records.some(r =>
-        r.booking_date===d && (r.time_slot===s||r.time_slot===sister) && r.status!=='已取消'
+        r.booking_date===d && r.time_slot===s && r.status!=='已取消'
       );
       warnEl.style.display = hasConflict ? 'block' : 'none';
     };
