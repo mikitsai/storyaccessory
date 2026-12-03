@@ -6421,9 +6421,20 @@ async function modalAddAcct(tab, existing) {
 
           <!-- 1: 請款月份 -->
           <div class="form-group" style="margin:0">
-            <label>請款月份 <span style="font-size:11px;color:var(--muted)">（做帳月份）</span></label>
+            <label>請款月份 <span style="font-size:11px;color:var(--muted)">（依發票日期自動帶，可手改）</span></label>
             <input class="form-control" id="acct-billing-month" type="month"
-              value="${(()=>{const raw=existing?.billing_month||'';const m=raw.match(/(\d{4}-\d{2})/);return m?m[1]:(raw.slice(0,7)||((d=new Date())=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'))());})()}">
+              value="${(()=>{
+                // 優先順序:既有 billing_month → 發票日期 → 今天
+                const raw=existing?.billing_month||'';
+                const m=raw.match(/(\d{4}-\d{2})/);
+                if (m) return m[1];
+                if (raw) return raw.slice(0,7);
+                const inv=existing?.item_date||'';
+                if (inv) return inv.slice(0,7);
+                const d=new Date();
+                return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+              })()}"
+              oninput="this.dataset.manual='1'">
           </div>
 
           <!-- 2: 廠商 -->
@@ -6446,6 +6457,9 @@ async function modalAddAcct(tab, existing) {
                   const m = String((d.getMonth()+2)>12?1:(d.getMonth()+2)).padStart(2,'0');
                   const el = document.getElementById('acct-due-date');
                   if(el && !el.dataset.manual) el.value = y+'-'+m+'-10';
+                  // 請款月份依發票日期自動帶(使用者未手動改過才覆蓋)
+                  const bm = document.getElementById('acct-billing-month');
+                  if(bm && !bm.dataset.manual) bm.value = this.value.slice(0,7);
                 }
               }).call(this)">
           </div>
@@ -6928,6 +6942,12 @@ async function modalAddAcct(tab, existing) {
           document.getElementById('acct-date').value = parsed.invoice_date; filled.push(`日期 ${parsed.invoice_date}`);
           const dueEl = document.getElementById('acct-due-date');
           if (dueEl && !dueEl.dataset.manual) dueEl.value = calcDueDate(parsed.invoice_date);
+          // 請款月份依發票日期自動帶(使用者未手動改過才覆蓋)
+          const bmEl = document.getElementById('acct-billing-month');
+          if (bmEl && !bmEl.dataset.manual) {
+            bmEl.value = parsed.invoice_date.slice(0,7);
+            filled.push(`請款月份 ${parsed.invoice_date.slice(0,7)}`);
+          }
         }
         if (parsed.amount) { document.getElementById('acct-amount').value = parsed.amount; filled.push(`金額 $${Number(parsed.amount).toLocaleString()}`); }
         if (parsed.item_desc) { document.getElementById('acct-desc').value = parsed.item_desc; filled.push(`品項 ${parsed.item_desc}`); }
