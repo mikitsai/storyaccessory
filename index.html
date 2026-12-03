@@ -26956,6 +26956,8 @@ function _renderBookingWeek(bd, today) {
                 const isPast = d < today;
                 const isHolidayDay = records.some(r => r.booking_date === d && r.source === '公休日' && r.status !== '已取消');
                 const isMonRule = !isDirectBooked && dow2===1 && slotHour < 16;
+                // 18:00/18:30 預設人工封鎖(對外不開放;接待人員可手動開放)
+                const isEveningLock = !isDirectBooked && BOOKING_SLOTS_LOCKED_DEFAULT.has(slot);
 
                 if (isWeekendDay && !isDirectBooked) {
                   return `<td style="padding:5px;vertical-align:middle;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:#f5f5f5"></td>`;
@@ -26969,6 +26971,12 @@ function _renderBookingWeek(bd, today) {
                   return `<td style="padding:5px;vertical-align:middle;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:#f0f0f0;cursor:pointer"
                     onclick="window.modalMonRuleOverride('${d}','${slot}')" title="週一保留封鎖（點此可解除）">
                     <div style="text-align:center;font-size:10px;color:#ccc;padding:6px 0">封鎖</div>
+                  </td>`;
+                }
+                if (isEveningLock) {
+                  return `<td style="padding:5px;vertical-align:middle;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:#f5f0e8;cursor:pointer"
+                    onclick="window.modalEveningOverride('${d}','${slot}')" title="18:00–19:00 預設不對外開放（點此可視情況開放一筆預約）">
+                    <div style="text-align:center;font-size:10px;color:#b08968;padding:6px 0">🔒 延時</div>
                   </td>`;
                 }
                 return `<td style="padding:5px;vertical-align:top;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:${isPast?'#fafafa':'#fff'};cursor:pointer;position:relative"
@@ -27196,6 +27204,25 @@ window.modalAddBooking = async function(defaultDate = '', defaultSlot = '') {
     dateSel.addEventListener('change', checkConflict);
     checkConflict();
   }, 50);
+};
+
+window.modalEveningOverride = function(date, slot) {
+  const dt = new Date(date+'T00:00:00');
+  const DAY_ZH_E = ['日','一','二','三','四','五','六'];
+  showModal('18:00–19:00 延時預約', `
+    <div style="text-align:center;padding:10px 0 16px">
+      <div style="font-size:16px;font-weight:700">${dt.getMonth()+1}月${dt.getDate()}日（週${DAY_ZH_E[dt.getDay()]}）</div>
+      <div style="font-size:13px;color:var(--muted);margin-top:6px">${slot} ～ ${_slotEnd(slot)}</div>
+      <div style="margin-top:14px;background:#f5f0e8;border-radius:8px;padding:10px 12px;font-size:12.5px;color:#7a5a4a;text-align:left;line-height:1.7">
+        18:00–19:00 預設不對外開放。<br>
+        若消費者提出此時段需求、當日人力可配合，可視情況開放一筆預約。<br>
+        <span style="color:#b25a1a">※ 延長接待時間請依公司加班申請流程另外提出。</span>
+      </div>
+    </div>
+  `, [
+    { label:'✅ 新增一筆延時預約', primary:true, onclick: () => { closeModal(); modalAddBooking(date, slot); } },
+    { label:'關閉', onclick: closeModal },
+  ]);
 };
 
 window.modalMonRuleOverride = function(date, slot) {
