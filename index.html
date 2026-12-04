@@ -38613,21 +38613,46 @@ async function _puCreateQcReminder(purchaseRow) {
   }
 
   // 找同截止日既有 QC 事件(不再限定申請人 → 同天所有申請人共用一個事件)
-  const { data: existing } = await db.from('calendar_events').select('*')
+  // 用 select 撈全部,若歷史重複建了多筆就併回第一筆,其餘標完成 + 刪掉
+  const { data: existingList } = await db.from('calendar_events').select('*')
     .eq('event_type', 'qc')
     .eq('event_date', dueDate)
     .is('completed_at', null)
-    .maybeSingle();
+    .order('created_at', { ascending: true });
 
-  if (existing) {
-    const subs = Array.isArray(existing.subtasks) ? existing.subtasks : [];
-    const idx = subs.findIndex(s => s.purchase_id === purchaseRow.id);
-    if (idx >= 0) subs[idx] = newSub; else subs.push(newSub);
-    // 更新 assignee_ids = 所有子任務負責人聯集(去重)
-    const assigneeIds = [...new Set(subs.map(s => s.assignee_id).filter(Boolean))];
-    const title = `外購品點數量入庫`;
-    await db.from('calendar_events').update({ subtasks: subs, title, assignee_ids: assigneeIds }).eq('id', existing.id);
-    return existing.id;
+  if (existingList && existingList.length > 0) {
+    const master = existingList[0];
+    // 合併所有重複事件的 subtasks 到 master
+    const mergedSubs = [];
+    const seenKeys = new Set();
+    for (const ev of existingList) {
+      for (const s of (ev.subtasks || [])) {
+        const key = s.purchase_id || s.id || s.text;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        mergedSubs.push(s);
+      }
+    }
+    // 加入 / 更新本筆
+    const idx = mergedSubs.findIndex(s => s.purchase_id === purchaseRow.id);
+    if (idx >= 0) mergedSubs[idx] = newSub;
+    else if (!seenKeys.has(purchaseRow.id)) mergedSubs.push(newSub);
+    const assigneeIds = [...new Set(mergedSubs.map(s => s.assignee_id).filter(Boolean))];
+    await db.from('calendar_events').update({
+      subtasks: mergedSubs,
+      title: '外購品點數量入庫',
+      assignee_ids: assigneeIds,
+    }).eq('id', master.id);
+    // 把其他重複事件刪掉(它們的 subtasks 已併進 master)
+    if (existingList.length > 1) {
+      const dupIds = existingList.slice(1).map(ev => ev.id);
+      await db.from('calendar_events').delete().in('id', dupIds);
+      // 更新 purchase_requests 中指向被刪事件的 qc_event_id
+      try {
+        await db.from('purchase_requests').update({ qc_event_id: master.id }).in('qc_event_id', dupIds);
+      } catch(e) { console.warn('[qc merge] remap qc_event_id', e); }
+    }
+    return master.id;
   } else {
     const payload = {
       title: `外購品點數量入庫`,
