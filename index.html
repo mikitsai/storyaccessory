@@ -26650,7 +26650,7 @@ async function loadJournal() {
   // 未來 1 個月的行事曆任務（指派給自己）
   const in14 = (() => { const d = new Date(today+'T00:00:00'); d.setMonth(d.getMonth()+1); return d.toISOString().slice(0,10); })();
   const myUid = (await db.auth.getUser()).data.user?.id || '';
-  const [todayRes, histRes, profilesRes, upcomingRes, teamEvRes, subtaskEvRes, leaveRes] = await Promise.all([
+  const [todayRes, histRes, profilesRes, upcomingRes, teamEvRes, subtaskEvRes, leaveRes, myDevTasksRes, devProjectsRes] = await Promise.all([
     db.from('work_journals').select('*').eq('date', today).order('created_at'),
     db.from('work_journals').select('*').order('date', { ascending: false }).limit(300),
     db.from('profiles').select('id, name, email, role, job_title, journal_template, journal_required').order('name'),
@@ -26690,6 +26690,15 @@ async function loadJournal() {
         .or(`end_date.gte.${_back35},end_date.is.null`)
         .neq('is_template', true);
     })(),
+    // 我自己的開發任務(含過期 + 未來 1 個月內)
+    myUid ? db.from('dev_tasks')
+      .select('id,project_id,pipeline,step_name,step_group,due_date,status,assignee_id,assignee_name')
+      .eq('assignee_id', myUid)
+      .not('status','in','("完成","取消")')
+      .neq('step_group','custom')
+      .lte('due_date', in14)
+      .limit(300) : Promise.resolve({data:[]}),
+    db.from('dev_projects').select('id,name,status').eq('status','進行中'),
   ]);
   if (todayRes.error)   console.error('[journal] today query:', todayRes.error.message);
   if (histRes.error)    console.error('[journal] history query:', histRes.error.message);
@@ -26711,6 +26720,8 @@ async function loadJournal() {
     teamEvents: (teamEvRes.data || []).filter(ev => Array.isArray(ev.assignee_ids) && ev.assignee_ids.length > 1),
     subtaskEvents: subtaskEvRes.data || [],
     leaveEvents,
+    myDevTasks: myDevTasksRes?.data || [],
+    devProjects: devProjectsRes?.data || [],
     todayDate: today,
   };
 }
@@ -28845,6 +28856,18 @@ window.modalEditJournal = async function(existingId = null, forceNew = false) {
               && (s.assignee_id === myId || (!s.assignee_id && _isMine))) {
             _myOverdueSubs.push({ ...s, evTitle: ev.title || '', evId: ev.id });
           }
+        });
+      });
+      // 開發任務過期(指派給我的 dev_tasks)
+      (jd.myDevTasks || []).forEach(t => {
+        if (!t.due_date || t.due_date >= _ts) return;
+        const proj = (jd.devProjects||[]).find(p => p.id === t.project_id);
+        _myOverdueSubs.push({
+          text: t.step_name || '—',
+          due_date: t.due_date,
+          evTitle: (proj?.name || '開發專案') + ' 🧪',
+          evId: t.project_id,
+          assignee_id: t.assignee_id,
         });
       });
       _myOverdueSubs.sort((a,b) => (a.due_date||'').localeCompare(b.due_date||''));
