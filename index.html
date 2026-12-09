@@ -2010,8 +2010,7 @@ function renderDashboard() {
             }).join('　');
             const onclick = isDev ? `state.page='dev';state.data._devOpenProjectId='${t.id}';renderApp()`
               : (isCs ? `modalEditCS('${t.id}')` : `calViewEvent('${t.id}')`);
-            const icon = isDev ? '<span style="font-size:11px;flex-shrink:0">🧪</span>'
-              : (isCs ? '<span style="font-size:11px;flex-shrink:0">💬</span>' : '');
+            const icon = isCs ? '<span style="font-size:11px;flex-shrink:0">💬</span>' : '';
             // 主事項過期(沒有子任務的單純過期任務) → 跟過期子任務一樣顯示紅字
             // 讓「單人沒子任務的過期任務」一眼看到名字是紅的,跟子任務過期視覺一致
             const eventOverdueChip = (eventOv && overdueSubs.length === 0 && names)
@@ -28868,7 +28867,7 @@ window.modalEditJournal = async function(existingId = null, forceNew = false) {
         _myOverdueSubs.push({
           text: t.step_name || '—',
           due_date: t.due_date,
-          evTitle: (proj?.name || '開發專案') + ' 🧪',
+          evTitle: proj?.name || '開發專案',
           evId: t.project_id,
           assignee_id: t.assignee_id,
         });
