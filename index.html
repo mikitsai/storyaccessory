@@ -14417,15 +14417,17 @@ window._devSetTaskDate = async function(taskId, newDate) {
         }
       } else if (cascade === 'reflow') {
         // 從這筆的新日期開始,依模板工作天重算下游主線
-        // 每個 pipeline 分別算,但起點是這筆的新日
-        for (const pl of (p.pipelines||[])) {
+        for (const pl of (p.pipelines||[task.pipeline])) {
+          if (!pl) continue;
+          // _calcMainDates 回傳物件欄位叫 key(非 step_key)
           const { dates } = _calcMainDates(pl, newDate);
-          for (const d of dates) {
-            const dt = (p.dev_tasks||[]).find(x => x.pipeline===pl && x.step_group==='main' && x.step_key===d.step_key);
-            if (!dt || dt.id === taskId || dt.status==='完成' || dt.status==='取消') continue;
-            if ((dt.order_num||0) <= (task.order_num||0)) continue;
-            if (d.expected_date === dt.due_date) continue;
-            await _devApplyDateChange(dt.id, dt.due_date, d.expected_date, {
+          const dateByKey = {};
+          for (const d of dates) dateByKey[d.key] = d.expected_date;
+          for (const dt of laterOpen) {
+            if (dt.pipeline !== pl) continue;
+            const newD = dateByKey[dt.step_key];
+            if (!newD || newD === dt.due_date) continue;
+            await _devApplyDateChange(dt.id, dt.due_date, newD, {
               source: 'reflow',
               reason: `隨 ${task.step_name} 調整 · 依模板重排`,
               shiftBaseline: true,
