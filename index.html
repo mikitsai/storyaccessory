@@ -801,7 +801,7 @@ async function loadDashboard() {
   const _mealYmStr = _mealYmDate.getFullYear().toString() + String(_mealYmDate.getMonth()+1).padStart(2,'0');
   const _mealYmLabel = `${_mealYmDate.getFullYear()}年 ${_mealYmDate.getMonth()+1} 月`;
   const _thisYmStr = _mealYmStr; // 保留變數名供其他地方參考
-  const [orders, restock, calTodos, cs, repair, dev, bookingPending, overdueAll, mealThis, sdRows, arAll, vendors, myApprovals, pendingApprovalsCount, purchasesPending, inquiriesPending] = await Promise.all([
+  const [orders, restock, calTodos, cs, repair, dev, bookingPending, overdueAll, mealThis, sdRows, arAll, vendors, myApprovals, pendingApprovalsCount, purchasesPending, inquiriesPending, overdueDevTasks] = await Promise.all([
     db.from('custom_orders').select('*').in('status',['待排圖','排圖製作中','電鍍中']).order('due_date'),
     db.from('restock_orders').select('*, restock_order_items(*, products(name, series(name)))').eq('status','待覆核'),
     _addCalPrivacyFilter(db.from('calendar_events')
@@ -842,6 +842,13 @@ async function loadDashboard() {
     db.from('purchase_requests').select('id,status').eq('status','待指派'),
     // 合作洽詢未處理(給側欄 badge · 進來自動顯示)
     db.from('collaboration_inquiries').select('id',{count:'exact',head:true}).eq('status','未處理'),
+    // 開發任務過期(dev_tasks)— 給團隊過期任務用
+    db.from('dev_tasks')
+      .select('id,project_id,pipeline,step_name,step_group,due_date,status,assignee_id,assignee_name')
+      .lt('due_date', today)
+      .not('status','in','("完成","取消")')
+      .neq('step_group','custom')
+      .limit(500),
   ]);
   // 把最新的 sales_daily 寫進 salesCache,確保首頁業績圖表的數字跟業績儀表板一致
   if (!state.data.salesCache) state.data.salesCache = {};
@@ -873,6 +880,7 @@ async function loadDashboard() {
     dev: dev.data || [],
     bookingPending: (bookingPending.data||[]).length,
     overdue: overdueAll.data || [],
+    overdueDevTasks: overdueDevTasks?.data || [],
     mealThis: mealThis.data || [],
     myApprovals: myApprovals?.data || [],
     pendingApprovalsCount: pendingApprovalsCount?.count || 0,
@@ -1930,7 +1938,27 @@ function renderDashboard() {
             return { _type:'cs', t: c, eventOv: csOv, overdueSubs };
           }).filter(x => x.eventOv || x.overdueSubs.length > 0);
 
-          const all2 = [...annotated, ...csAnnotated];
+          // 開發任務過期 — 按專案分組,每個專案一列,過期任務當 subtask
+          const devTasksOv = (d.overdueDevTasks || []);
+          const devProjs = state.data.dashboard?.dev || d.dev || [];
+          const devByProj = {};
+          for (const t of devTasksOv) {
+            if (!devByProj[t.project_id]) devByProj[t.project_id] = [];
+            devByProj[t.project_id].push(t);
+          }
+          const devAnnotated = Object.entries(devByProj).map(([pid, tasks]) => {
+            const proj = devProjs.find(p => p.id === pid);
+            if (!proj) return null;
+            const subs = tasks.map(t => ({
+              text: t.step_name || '—',
+              due_date: t.due_date,
+              assignee_id: t.assignee_id,
+              assignee_name: t.assignee_name,
+            }));
+            return { _type:'dev', t: proj, eventOv: false, overdueSubs: subs };
+          }).filter(Boolean);
+
+          const all2 = [...annotated, ...csAnnotated, ...devAnnotated];
           if (all2.length === 0) {
             return '<div class="empty"><div class="empty-icon">✅</div><p>沒有過期任務</p></div>';
           }
@@ -1949,15 +1977,21 @@ function renderDashboard() {
           );
 
           const rowsOv = sortedOv.map(({ _type, t, eventOv, overdueSubs }) => {
-            const isCs = _type === 'cs';
-            const pColor = t.priority==='高'?'#e53935':t.priority==='低'?'#43a047':'#f57c00';
-            // 左邊只顯示主任務日期(客服用 deadline),紅字即代表過期,無需前綴
-            const mainDate = isCs ? (t.deadline || '') : (t.end_date || t.start_date || '');
+            const isCs  = _type === 'cs';
+            const isDev = _type === 'dev';
+            const pColor = isDev ? '#8e24aa' : (t.priority==='高'?'#e53935':t.priority==='低'?'#43a047':'#f57c00');
+            // 左邊只顯示主任務日期(客服用 deadline / 開發用最早過期子任務日)
+            const mainDate = isDev
+              ? (overdueSubs.length ? overdueSubs.map(s=>s.due_date).sort()[0] : '')
+              : (isCs ? (t.deadline || '') : (t.end_date || t.start_date || ''));
             const dueLabel = mainDate ? mainDate.slice(5) : '—';
-            const title = isCs ? (t.subject || t.issue_summary || '客服') : t.title;
-            // 負責人:行事曆用 assignee_ids,客服用 created_by + 子任務指派人
+            const title = isDev ? (t.name || t.project_name || '開發專案')
+              : (isCs ? (t.subject || t.issue_summary || '客服') : t.title);
+            // 負責人:行事曆用 assignee_ids,客服用 created_by + 子任務指派人,開發不另標(名字在每筆逾期任務顯示)
             let names = '';
-            if (isCs) {
+            if (isDev) {
+              names = '';
+            } else if (isCs) {
               const involved = new Set();
               if (t.created_by) involved.add(t.created_by);
               (t.subtasks||[]).forEach(s => { if (s.assignee_id) involved.add(s.assignee_id); });
@@ -1966,13 +2000,15 @@ function renderDashboard() {
               const assigneeIds = Array.isArray(t.assignee_ids) ? t.assignee_ids : (t.assigned_to ? [t.assigned_to] : []);
               names = assigneeIds.map(uid => (state.data.users||[]).find(u=>u.id===uid)?.name).filter(Boolean).join('、');
             }
-            // 紅字只用在過期子任務本身
+            // 紅字只用在過期子任務本身(開發的名字直接用 assignee_name)
             const subsHtml = overdueSubs.map(s => {
-              const subWho = (state.data.users||[]).find(u=>u.id===s.assignee_id)?.name || '';
+              const subWho = s.assignee_name || (state.data.users||[]).find(u=>u.id===s.assignee_id)?.name || '';
               return `<span style="color:#e53935">⚠ ${s.text}（逾期 ${s.due_date.slice(5)}${subWho?` · ${subWho}`:''}）</span>`;
             }).join('　');
-            const onclick = isCs ? `modalEditCS('${t.id}')` : `calViewEvent('${t.id}')`;
-            const icon = isCs ? '<span style="font-size:11px;flex-shrink:0">💬</span>' : '';
+            const onclick = isDev ? `state.page='dev';state.data._devOpenProjectId='${t.id}';renderApp()`
+              : (isCs ? `modalEditCS('${t.id}')` : `calViewEvent('${t.id}')`);
+            const icon = isDev ? '<span style="font-size:11px;flex-shrink:0">🧪</span>'
+              : (isCs ? '<span style="font-size:11px;flex-shrink:0">💬</span>' : '');
             // 主事項過期(沒有子任務的單純過期任務) → 跟過期子任務一樣顯示紅字
             // 讓「單人沒子任務的過期任務」一眼看到名字是紅的,跟子任務過期視覺一致
             const eventOverdueChip = (eventOv && overdueSubs.length === 0 && names)
