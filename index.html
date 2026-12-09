@@ -1958,7 +1958,10 @@ function renderDashboard() {
             return { _type:'dev', t: proj, eventOv: false, overdueSubs: subs };
           }).filter(Boolean);
 
-          const all2 = [...annotated, ...csAnnotated, ...devAnnotated];
+          // 去重:若 devAnnotated 有某專案,就把同名的 calendar_event 列拿掉(開發里程碑自動建的事項)
+          const devTitles = new Set(devAnnotated.map(x => (x.t.name || x.t.project_name || '').trim()).filter(Boolean));
+          const annotatedDedup = annotated.filter(x => !devTitles.has((x.t.title || '').trim()));
+          const all2 = [...annotatedDedup, ...csAnnotated, ...devAnnotated];
           if (all2.length === 0) {
             return '<div class="empty"><div class="empty-icon">✅</div><p>沒有過期任務</p></div>';
           }
