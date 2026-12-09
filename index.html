@@ -14454,23 +14454,34 @@ window._devSetTaskDate = async function(taskId, newDate) {
           cascadeCount++;
         }
       } else if (cascade === 'reflow') {
-        // 從這筆的新日期開始,依模板工作天重算下游主線
-        for (const pl of (p.pipelines||[task.pipeline])) {
-          if (!pl) continue;
-          // _calcMainDates 回傳物件欄位叫 key(非 step_key)
-          const { dates } = _calcMainDates(pl, newDate);
-          const dateByKey = {};
-          for (const d of dates) dateByKey[d.key] = d.expected_date;
-          for (const dt of laterOpen) {
-            if (dt.pipeline !== pl) continue;
-            const newD = dateByKey[dt.step_key];
-            if (!newD || newD === dt.due_date) continue;
-            await _devApplyDateChange(dt.id, dt.due_date, newD, {
-              source: 'reflow',
-              reason: `隨 ${task.step_name} 調整 · 依模板重排`,
-              shiftBaseline: true,
-            });
-            cascadeCount++;
+        // 從這筆的新日期開始,依模板工作天往後累加(打樣停在 newDate,下一步 = newDate + 下一步 days)
+        const tpl = PIPELINE_TEMPLATES[task.pipeline];
+        if (tpl && tpl.main) {
+          const startIdx = tpl.main.findIndex(s => s.key === task.step_key);
+          if (startIdx >= 0) {
+            let cursor = new Date(newDate + 'T00:00:00');
+            const dateByKey = {};
+            for (let i = startIdx + 1; i < tpl.main.length; i++) {
+              const step = tpl.main[i];
+              const stepStart = step.after && dateByKey[step.after]
+                ? new Date(dateByKey[step.after] + 'T00:00:00')
+                : new Date(cursor);
+              const dueD = addWorkdays(stepStart, step.days || 1);
+              const dueStr = `${dueD.getFullYear()}-${String(dueD.getMonth()+1).padStart(2,'0')}-${String(dueD.getDate()).padStart(2,'0')}`;
+              dateByKey[step.key] = dueStr;
+              if (!step.parallel && !step.after) cursor = dueD;
+            }
+            for (const dt of laterOpen) {
+              if (dt.pipeline !== task.pipeline) continue;
+              const newD = dateByKey[dt.step_key];
+              if (!newD || newD === dt.due_date) continue;
+              await _devApplyDateChange(dt.id, dt.due_date, newD, {
+                source: 'reflow',
+                reason: `隨 ${task.step_name} 調整 · 依模板重排`,
+                shiftBaseline: true,
+              });
+              cascadeCount++;
+            }
           }
         }
       }
