@@ -28916,6 +28916,31 @@ window.modalEditJournal = async function(existingId = null, forceNew = false) {
         if (aOv !== bOv) return aOv ? -1 : 1;
         return (a.start_date||'').localeCompare(b.start_date||'');
       });
+      // 同標題的循環事件折疊:只留最早一筆,其他筆數用 chip 顯示
+      // 分別處理「逾期」和「未逾期」,避免把兩群混在一起折疊
+      const _foldByTitle = (arr) => {
+        const groups = new Map();
+        for (const ev of arr) {
+          const key = (ev.title || '').trim();
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(ev);
+        }
+        const folded = [];
+        for (const [, list] of groups) {
+          list.sort((a,b) => (a.start_date||'').localeCompare(b.start_date||''));
+          const head = list[0];
+          if (list.length > 1) {
+            const dates = list.slice(1).map(x => (x.start_date||'').slice(5)).filter(Boolean);
+            head.__foldCount = list.length - 1;
+            head.__foldDates = dates;
+          }
+          folded.push(head);
+        }
+        return folded;
+      };
+      const _mOv = myItems.filter(e => (e.end_date||e.start_date||'') < _ts);
+      const _mFut = myItems.filter(e => (e.end_date||e.start_date||'') >= _ts);
+      myItems = [..._foldByTitle(_mOv), ..._foldByTitle(_mFut)];
       const _overdueSubsHtml = _myOverdueSubs.length === 0 ? '' : `
         <div style="margin-bottom:10px;padding:8px 10px;background:#fff5f5;border:1px solid #ffcdd2;border-radius:6px">
           <div style="font-size:12px;font-weight:700;color:#c62828;margin-bottom:5px">🚨 你的過期子任務(共 ${_myOverdueSubs.length} 項)</div>
@@ -28940,10 +28965,14 @@ window.modalEditJournal = async function(existingId = null, forceNew = false) {
             const dueTxt = s.due_date ? (isOv?`⚠ 逾期 ${s.due_date.slice(5)}`:isTd?`⏰ 今日`:`📅 ${s.due_date.slice(5)}`) : '';
             return `<span style="color:${isOv?'#e53935':isTd?'#e65100':'#999'}">${s.text}${dueTxt?`（${dueTxt}）`:''}</span>`;
           }).join('　');
+          const foldChip = ev.__foldCount
+            ? `<span title="${(ev.__foldDates||[]).join('、')}" style="font-size:10px;background:#e0e0e0;color:#555;padding:1px 7px;border-radius:9px;font-weight:600">同類 +${ev.__foldCount}</span>`
+            : '';
           return `<div style="display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:7px;background:${bg}">
             <span style="font-size:11px;font-weight:700;color:${color};min-width:60px;white-space:nowrap;flex-shrink:0">${label}</span>
             <div style="flex:1;min-width:0;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
               <span style="font-size:13px;font-weight:700;color:#1a1a1a;white-space:nowrap">${ev.title}</span>
+              ${foldChip}
               ${mySubs.length ? `<span style="font-size:11px">${subsHtml}</span>` : ''}
             </div>
           </div>`;
