@@ -23752,12 +23752,20 @@ window._psmProcessUpload = async function() {
           const nd = new Date(cy, cm, 1);
           cur = `${nd.getFullYear()}-${String(nd.getMonth()+1).padStart(2,'0')}`;
         }
-        if (missing.length > 10) missing.splice(10, missing.length, '...');
-        const msg = yearMonth < expectedNext
-          ? `⚠ 不能回補中間月份。目前最新月份 ${lastYm},請從 ${expectedNext} 開始依序匯入,或先刪除之後的月份。`
-          : `⚠ 不能跳月。缺少的月份:<b>${missing.join(' · ')}</b><br>請先匯入這些月份的報表後,再匯入 ${yearMonth}。`;
-        preview.innerHTML = `<div style="color:#c62828;padding:10px;background:#ffebee;border-radius:6px">${msg}</div>`;
-        return;
+        if (yearMonth < expectedNext) {
+          // 回補早於現有最新月份 — 一律擋
+          preview.innerHTML = `<div style="color:#c62828;padding:10px;background:#ffebee;border-radius:6px">⚠ 不能回補中間月份。目前最新月份 ${lastYm},請從 ${expectedNext} 開始依序匯入,或先刪除之後的月份。</div>`;
+          return;
+        }
+        // 往前跳月 — 給使用者確認(可能是測試資料想跳過、或新店正式啟用月份)
+        const missShow = missing.length > 10 ? [...missing.slice(0,10), '...'] : missing;
+        const ok = confirm(
+          `⚠ 跳月提醒\n\n目前最新月份:${lastYm}\n你要匯入:${yearMonth}\n中間缺:${missShow.join(', ')}\n\n要跳過中間月份直接匯入 ${yearMonth} 嗎?\n(統計圖表中間月份會是空值)`
+        );
+        if (!ok) {
+          preview.innerHTML = `<div style="color:#888;padding:10px">已取消匯入</div>`;
+          return;
+        }
       }
     }
 
