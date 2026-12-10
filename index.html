@@ -23734,10 +23734,14 @@ window._psmProcessUpload = async function() {
     }
 
     // 禁止跳月:新上傳必須是已有資料「最後月份」的下一個月
-    const { data: existingList } = await db.from('product_sales_monthly').select('year_month');
-    const existingYms = [...new Set((existingList||[]).map(r => r.year_month))].sort();
-    if (existingYms.length) {
-      const lastYm = existingYms[existingYms.length - 1];
+    // 直接撈最大 year_month(避免 Supabase 1000 列上限把 select 截斷)
+    const { data: latestRow } = await db.from('product_sales_monthly')
+      .select('year_month')
+      .order('year_month', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (latestRow?.year_month) {
+      const lastYm = latestRow.year_month;
       // 算 lastYm 的下一個月
       const [ly, lm] = lastYm.split('-').map(Number);
       const nextD = new Date(ly, lm, 1);  // month 已經是下個月的 index
