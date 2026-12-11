@@ -14514,35 +14514,32 @@ window._devSetTaskDate = async function(taskId, newDate) {
           cascadeCount++;
         }
       } else if (cascade === 'reflow') {
-        // 從這筆的新日期開始,依模板工作天往後累加(打樣停在 newDate,下一步 = newDate + 下一步 days)
-        const tpl = PIPELINE_TEMPLATES[task.pipeline];
-        if (tpl && tpl.main) {
-          const startIdx = tpl.main.findIndex(s => s.key === task.step_key);
-          if (startIdx >= 0) {
-            let cursor = new Date(newDate + 'T00:00:00');
-            const dateByKey = {};
-            for (let i = startIdx + 1; i < tpl.main.length; i++) {
-              const step = tpl.main[i];
-              const stepStart = step.after && dateByKey[step.after]
-                ? new Date(dateByKey[step.after] + 'T00:00:00')
-                : new Date(cursor);
-              const dueD = addWorkdays(stepStart, step.days || 1);
-              const dueStr = `${dueD.getFullYear()}-${String(dueD.getMonth()+1).padStart(2,'0')}-${String(dueD.getDate()).padStart(2,'0')}`;
-              dateByKey[step.key] = dueStr;
-              if (!step.parallel && !step.after) cursor = dueD;
-            }
-            for (const dt of laterOpen) {
-              if (dt.pipeline !== task.pipeline) continue;
-              const newD = dateByKey[dt.step_key];
-              if (!newD || newD === dt.due_date) continue;
-              await _devApplyDateChange(dt.id, dt.due_date, newD, {
-                source: 'reflow',
-                reason: `隨 ${task.step_name} 調整 · 依模板重排`,
-                shiftBaseline: true,
-              });
-              cascadeCount++;
-            }
-          }
+        // 保留此專案當初自訂的區間(expected_date gap),從 newDate 累加
+        const downstream = (p.dev_tasks||[])
+          .filter(dt => dt.pipeline === task.pipeline && dt.step_group === 'main' && (dt.order_num||0) > (task.order_num||0))
+          .sort((a,b) => (a.order_num||0) - (b.order_num||0));
+        let prevExpected = task.expected_date || task.due_date;
+        let prevNewDate = newDate;
+        const dateByKey = {};
+        for (const dt of downstream) {
+          const gap = (prevExpected && dt.expected_date)
+            ? Math.max(0, _workdaysDiff(prevExpected, dt.expected_date))
+            : 1;
+          const newD = _shiftWorkdays(prevNewDate, gap);
+          dateByKey[dt.step_key] = newD;
+          prevExpected = dt.expected_date || prevExpected;
+          prevNewDate = newD;
+        }
+        for (const dt of laterOpen) {
+          if (dt.pipeline !== task.pipeline) continue;
+          const newD = dateByKey[dt.step_key];
+          if (!newD || newD === dt.due_date) continue;
+          await _devApplyDateChange(dt.id, dt.due_date, newD, {
+            source: 'reflow',
+            reason: `隨 ${task.step_name} 調整 · 依專案自訂間隔重排`,
+            shiftBaseline: true,
+          });
+          cascadeCount++;
         }
       }
       showToast(`✓ 本筆已更新` + (cascadeCount ? ` · 連動 ${cascadeCount} 筆` : '') + ' · 行事曆已自動同步');
@@ -15098,12 +15095,12 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
       <div style="font-size:12px;font-weight:700;color:#2e7d32;margin-bottom:6px">📐 新日期算法</div>
       <div style="display:flex;flex-direction:column;gap:4px">
         <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin:0;font-size:12px">
-          <input type="radio" name="dt-mode" value="shift" checked style="margin-top:2px">
-          <div><b>保留原本間隔</b> <span style="color:var(--muted)">(每筆 ${shiftArrow} ${shiftWord} ${Math.abs(deltaDays)} 天)</span></div>
+          <input type="radio" name="dt-mode" value="reflow" checked style="margin-top:2px">
+          <div><b>依模板工作天重排</b> <span style="color:var(--muted)">(從完成日 ${_actualShow} 開始,依模板一步一步往後排 — 推薦)</span></div>
         </label>
         <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin:0;font-size:12px">
-          <input type="radio" name="dt-mode" value="reflow" style="margin-top:2px">
-          <div><b>依模板工作天重排</b> <span style="color:var(--muted)">(從完成日 ${_actualShow} 開始,依模板一步一步往後排)</span></div>
+          <input type="radio" name="dt-mode" value="shift" style="margin-top:2px">
+          <div><b>保留原本間隔</b> <span style="color:var(--muted)">(每筆 ${shiftArrow} ${shiftWord} ${Math.abs(deltaDays)} 天)</span></div>
         </label>
       </div>
     </div>
@@ -15151,29 +15148,29 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
       const blame = isLate ? (document.querySelector('input[name="dt-blame"]:checked')?.value || 'self') : 'self';
       const mode = document.querySelector('input[name="dt-mode"]:checked')?.value || 'shift';
 
-      // 若選「依模板重排」:以完成日期為起點,從這任務的下一步往下用 template days 累加
+      // 若選「依模板重排」:以完成日期為起點,保留此專案成立時自訂的區間
+      // 取 expected_date 作為「專案當初自訂的工作天間隔」基準,每一步往下累加該間隔
       let reflowMap = null;
       if (mode === 'reflow') {
         reflowMap = {};
         const baseDate = completionDate || _localToday();
-        // 以 task.pipeline 為主(多 pipeline 的話,各自處理)
         const pipelines = [...new Set(toShift.map(t => t.pipeline))];
         for (const pl of pipelines) {
-          const tpl = PIPELINE_TEMPLATES[pl];
-          if (!tpl?.main) continue;
-          const startIdx = tpl.main.findIndex(s => s.key === task.step_key);
-          if (startIdx < 0) continue;
-          let cursor = new Date(baseDate + 'T00:00:00');
+          // 撈同 pipeline、main step、順序在 task 之後的所有任務(包含 toShift 之外的,因為重算要連鎖算下去)
+          const downstream = (p.dev_tasks||[])
+            .filter(dt => dt.pipeline === pl && dt.step_group === 'main' && (dt.order_num||0) > (task.order_num||0))
+            .sort((a,b) => (a.order_num||0) - (b.order_num||0));
+          let prevExpected = task.expected_date || task.due_date;
+          let prevNewDate = baseDate;
           const dateByKey = {};
-          for (let i = startIdx + 1; i < tpl.main.length; i++) {
-            const step = tpl.main[i];
-            const stepStart = step.after && dateByKey[step.after]
-              ? new Date(dateByKey[step.after] + 'T00:00:00')
-              : new Date(cursor);
-            const dueD = addWorkdays(stepStart, step.days || 1);
-            const dueStr = `${dueD.getFullYear()}-${String(dueD.getMonth()+1).padStart(2,'0')}-${String(dueD.getDate()).padStart(2,'0')}`;
-            dateByKey[step.key] = dueStr;
-            if (!step.parallel && !step.after) cursor = dueD;
+          for (const dt of downstream) {
+            const gap = (prevExpected && dt.expected_date)
+              ? Math.max(0, _workdaysDiff(prevExpected, dt.expected_date))  // 保留專案當初自訂的工作天間隔
+              : 1;
+            const newD = _shiftWorkdays(prevNewDate, gap);
+            dateByKey[dt.step_key] = newD;
+            prevExpected = dt.expected_date || prevExpected;
+            prevNewDate = newD;
           }
           reflowMap[pl] = dateByKey;
         }
@@ -15183,7 +15180,7 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
         let newDate;
         if (mode === 'reflow') {
           newDate = reflowMap?.[t.pipeline]?.[t.step_key];
-          if (!newDate) continue; // 模板沒這一步 → 跳過
+          if (!newDate) continue; // 找不到對應 → 跳過
         } else {
           newDate = _shiftDate(t.due_date, deltaDays);
         }
