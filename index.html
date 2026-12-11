@@ -13383,12 +13383,20 @@ function _renderDevTaskRow(task, project) {
         // 若有延遲原因附註,顯示小字
         const _reasonMatch = (task.notes||'').match(/\[delay_reason:(.*?)\]/);
         const _reasonChip = _reasonMatch ? `<span style="font-size:10px;color:var(--muted);margin-left:4px" title="延遲原因">📝 ${_reasonMatch[1]}</span>` : '';
+        // PM 可重跑決策視窗(萬一當初沒跳或被關掉)
+        const _me2 = state.user?.id;
+        const _ep3 = effectiveProfile() || {};
+        const _amPM2 = project && (project.pm_id === _me2 || _ep3.role === 'admin' || _ep3.email === 'cailing0516@gmail.com');
+        const _deltaPm = _due ? _daysDiff(_due, _cd) : 0;
+        const _pmBtn = (_amPM2 && _deltaPm !== 0)
+          ? `<button style="border:none;background:#e65100;color:#fff;font-size:9px;padding:1px 6px;border-radius:3px;margin-left:4px;cursor:pointer" onclick="event.stopPropagation();window._devPmDecideTiming('${task.id}')" title="重新打開 PM 決策視窗">⚡ PM 處理</button>`
+          : '';
         return `<span style="font-size:10px;color:#2e7d32;margin-left:6px">
           ✓ <input type="date" value="${_cd}"
             onchange="window._devEditCompletedDate('${task.id}',this.value)"
             style="font-size:10px;padding:1px 3px;border:1px solid #a5d6a7;border-radius:3px;background:#f1f8e9;color:#2e7d32;font-family:monospace;width:110px"
             title="完成日期(PM 可改,用於補登歷史)">
-        </span>${_diffChip}${_reasonChip}`;
+        </span>${_diffChip}${_reasonChip}${_pmBtn}`;
       })() : ''}
       ${task.notes && task.notes.includes('等 PM') ? (() => {
         // PM 處理按鈕:只有該專案 PM 或老闆看得到
@@ -14215,7 +14223,13 @@ window._devToggleTaskDone = async function(taskId, checked) {
     const completionIso = new Date(completionDate + 'T12:00:00').toISOString();
 
     // 標為完成
-    const upd = { status: '完成', completed_at: completionIso, completed_by: state.user?.id||null };
+    // due_date 同步更新為實際完成日,讓「預定完成」欄不再停留在累積被推的日期
+    const upd = {
+      status: '完成',
+      completed_at: completionIso,
+      completed_by: state.user?.id||null,
+      due_date: completionDate,
+    };
     // 延遲 >3 天(vs baseline/expected_date)→ 請他寫一句原因,之後查 KPI 用
     if (task.expected_date) {
       const _lateDays = _daysDiff(task.expected_date, completionDate);
@@ -15018,7 +15032,8 @@ window._devPmDecideTiming = async function(taskId) {
     renderApp();
     return;
   }
-  window._devHandleTimingChange(p.id, taskId, delta);
+  // 帶入實際完成日期,讓 PM 決策視窗顯示正確的「實際」日期
+  window._devHandleTimingChange(p.id, taskId, delta, completedDate);
 };
 
 // 延遲/提早通知 PM
