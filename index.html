@@ -13562,10 +13562,23 @@ function _renderDevVariantRow(v, _unused, project) {
     currentStatus = { text:`卡在「${lastReview?.step_name||'審查'}」需校正:${v.revision_note||lastReview?.reason||'—'}`, color:'#c62828' };
   } else {
     const mainTasks = (project.dev_tasks||[]).filter(t => t.pipeline === v.pipeline && t.step_group === 'main').sort((a,b) => (a.order_num||0) - (b.order_num||0));
-    const curMain = mainTasks.find(x => x.status !== '完成' && x.status !== '取消');
+    // 已通過的品項忽略 v2/v3 重做任務(那是給沒過的品項用的)
+    const curMain = mainTasks.find(x =>
+      x.status !== '完成' && x.status !== '取消' &&
+      !/\(v\d+ 重做\)/.test(x.step_name || '')
+    );
+    // 判斷目前 pipeline 是否還有重做中的任務(別人卡住、它要等)
+    const hasActiveRerun = mainTasks.some(x =>
+      /\(v\d+ 重做\)/.test(x.step_name || '') &&
+      x.status !== '完成' && x.status !== '取消'
+    );
     if (curMain) {
       const isOverdue = curMain.due_date && curMain.due_date < today;
-      currentStatus = { text:`${curMain.step_name}${curMain.due_date?` · ${curMain.due_date}`:''}${isOverdue?' · 逾期':''}`, color: isOverdue?'#c62828':'#888' };
+      const waitTip = hasActiveRerun ? ' · 等其他品項重做完' : '';
+      currentStatus = { text:`${curMain.step_name}${curMain.due_date?` · ${curMain.due_date}`:''}${isOverdue?' · 逾期':''}${waitTip}`, color: isOverdue?'#c62828':(hasActiveRerun?'#2e7d32':'#888') };
+    } else if (hasActiveRerun) {
+      // 自己的主線走完,但其他品項還在重做
+      currentStatus = { text:`✓ 本輪已通過 · 等其他品項重做完`, color:'#2e7d32' };
     } else {
       currentStatus = { text:`主線完成`, color:'#2e7d32' };
     }
