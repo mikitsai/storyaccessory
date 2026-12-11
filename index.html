@@ -14223,12 +14223,12 @@ window._devToggleTaskDone = async function(taskId, checked) {
     const completionIso = new Date(completionDate + 'T12:00:00').toISOString();
 
     // 標為完成
-    // due_date 同步更新為實際完成日,讓「預定完成」欄不再停留在累積被推的日期
+    // due_date(預計完成)不動 — 維持 PM 當前承諾日期,只寫 completed_at
+    // 要整體順延 / 重排後面,由 PM 決策視窗處理
     const upd = {
       status: '完成',
       completed_at: completionIso,
       completed_by: state.user?.id||null,
-      due_date: completionDate,
     };
     // 延遲 >3 天(vs baseline/expected_date)→ 請他寫一句原因,之後查 KPI 用
     if (task.expected_date) {
