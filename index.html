@@ -14202,11 +14202,17 @@ window._devToggleTaskDone = async function(taskId, checked) {
       return; // modal 決定後再標為完成
     }
 
+    // 詢問實際完成日期(補登記舊資料用)— 預設今天
+    const _ask = await _devAskCompleteDate(task.step_name, today);
+    if (_ask === null) return; // 取消
+    const completionDate = _ask; // YYYY-MM-DD
+    const completionIso = new Date(completionDate + 'T12:00:00').toISOString();
+
     // 標為完成
-    const upd = { status: '完成', completed_at: new Date().toISOString(), completed_by: state.user?.id||null };
+    const upd = { status: '完成', completed_at: completionIso, completed_by: state.user?.id||null };
     // 延遲 >3 天(vs baseline/expected_date)→ 請他寫一句原因,之後查 KPI 用
     if (task.expected_date) {
-      const _lateDays = _daysDiff(task.expected_date, today);
+      const _lateDays = _daysDiff(task.expected_date, completionDate);
       const _pushedDays = task.due_date ? _daysDiff(task.expected_date, task.due_date) : 0;
       // 真的本人延遲(late > 3 且 late > pushed → 不是上游的鍋)
       if (_lateDays > 3 && _lateDays > _pushedDays) {
@@ -14247,8 +14253,8 @@ window._devToggleTaskDone = async function(taskId, checked) {
 
     // 延遲/提早提示 — 只有 PM 或老闆才會彈出決策視窗
     const dueDate = task.due_date;
-    if (dueDate && dueDate !== today) {
-      const delta = _daysDiff(dueDate, today);
+    if (dueDate && dueDate !== completionDate) {
+      const delta = _daysDiff(dueDate, completionDate);
       const isEarly = delta < 0;
       const isLate  = delta > 0;
       if (isEarly || isLate) {
@@ -14256,7 +14262,7 @@ window._devToggleTaskDone = async function(taskId, checked) {
         const _ep = effectiveProfile() || {};
         const isPM = myId && (p.pm_id === myId || _ep.role === 'admin' || _ep.email === 'cailing0516@gmail.com');
         if (isPM) {
-          setTimeout(() => window._devHandleTimingChange(p.id, taskId, delta), 300);
+          setTimeout(() => window._devHandleTimingChange(p.id, taskId, delta, completionDate), 300);
         } else {
           // 非 PM:記錄一個 pending decision(在 dev_tasks.notes 加註記),等 PM 看
           const noteMark = isEarly
@@ -14299,6 +14305,30 @@ window._devToggleTaskDone = async function(taskId, checked) {
 // 改任務日期
 // 統一的日期變更寫入 + 軌跡記錄
 // opts = { source, reason, shiftBaseline, inputEl }
+// 詢問「實際完成日期」— 補登記舊資料時用,預設今天
+function _devAskCompleteDate(stepName, defaultDate) {
+  return new Promise(resolve => {
+    const modalId = `dev-done-date-${Date.now()}`;
+    showModal(`✅ 完成 · ${stepName||'任務'}`, `
+      <div style="font-size:13px;line-height:1.7;color:var(--muted);margin-bottom:12px">
+        實際完成日期(預設今天,補登歷史資料請改成當天真正完成日)
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>完成日期</label>
+        <input type="date" id="${modalId}" class="form-control" value="${defaultDate||_localToday()}" max="${_localToday()}">
+      </div>
+    `, [
+      { label:'✓ 確認完成', primary:true, onclick: () => {
+        const v = (document.getElementById(modalId)?.value || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { showToast('日期格式不對','error'); return; }
+        closeModal();
+        resolve(v);
+      }},
+      { label:'取消', onclick: () => { closeModal(); resolve(null); } },
+    ], { width:'420px' });
+  });
+}
+
 async function _devApplyDateChange(taskId, oldDate, newDate, opts = {}) {
   // 若使用者選到週末 / 國定假日 → 自動 snap 到下一個工作日
   if (newDate && !_isWorkdayStr(newDate)) {
@@ -14309,6 +14339,8 @@ async function _devApplyDateChange(taskId, oldDate, newDate, opts = {}) {
       newDate = snapped;
     }
   }
+  // 相同日期 → 不寫 log、不打 DB,避免重算/重跑時重複累積軌跡
+  if ((oldDate || null) === (newDate || null)) return;
   const upd = { due_date: newDate || null };
   if (opts.shiftBaseline) upd.expected_date = newDate || null;
   // 寫 log 進 date_change_log(jsonb array)
@@ -14976,7 +15008,8 @@ window._devPmDecideTiming = async function(taskId) {
 };
 
 // 延遲/提早通知 PM
-window._devHandleTimingChange = function(projectId, taskId, deltaDays) {
+// completionDate 可選:實際完成日期(YYYY-MM-DD),用來在 modal 上顯示「實際」日期
+window._devHandleTimingChange = function(projectId, taskId, deltaDays, completionDate) {
   const p = state.data.dev.find(x => x.id === projectId);
   const task = p?.dev_tasks?.find(t => t.id === taskId);
   if (!p || !task) return;
@@ -15012,9 +15045,10 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays) {
     </tr>`;
   }).join('');
 
+  const _actualShow = completionDate || _localToday();
   showModal(`${emoji} ${task.step_name} ${word} ${Math.abs(deltaDays)} 天`, `
     <div style="font-size:13px;line-height:1.7;margin-bottom:12px">
-      <div><b>負責人:</b> ${task.assignee_name||'—'} · <b>原定:</b> ${task.due_date} · <b>實際:</b> ${_localToday()}</div>
+      <div><b>負責人:</b> ${task.assignee_name||'—'} · <b>原定:</b> ${task.due_date} · <b>實際:</b> ${_actualShow}</div>
     </div>
     ${isLate ? `
     <div style="padding:10px 12px;background:#fff8e1;border-radius:6px;margin-bottom:10px;border-left:3px solid #e65100">
