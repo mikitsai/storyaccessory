@@ -14473,6 +14473,40 @@ function _devAskCompleteDate(stepName, defaultDate, canEdit) {
   });
 }
 
+// 任務完成時 / due_date 變動時,觸發副線 due_date 聯動
+// baseDate = 要用來 + offset 的那個日期(通常是 completed_at.slice(0,10) 或 new due_date)
+async function _devCascadeSidesByDate(project, task, baseDate, reasonPrefix) {
+  if (!project || !task || !baseDate) return;
+  const tpl = PIPELINE_TEMPLATES[task.pipeline];
+  if (!tpl || !Array.isArray(tpl.side)) return;
+  const triggerMap = {
+    'sample_approved': 'sample_approved',  // 打樣送審追蹤 = 樣品審過
+    'cost_calc': 'cost_done',              // 成本計算完
+    'retail_price': 'price_done',          // 商品售價完
+  };
+  const triggerKey = triggerMap[task.step_key];
+  if (!triggerKey) return;
+  const dependentSides = tpl.side.filter(s => s.trigger === triggerKey);
+  for (const sStep of dependentSides) {
+    const sideTask = (project.dev_tasks||[]).find(t =>
+      t.pipeline === task.pipeline &&
+      t.step_group === 'side' &&
+      t.step_key === sStep.key &&
+      t.status !== '完成' && t.status !== '取消'
+    );
+    if (!sideTask) continue;
+    try {
+      const newSideDue = _shiftWorkdays(baseDate, sStep.offset || 0);
+      if (newSideDue && newSideDue !== sideTask.due_date) {
+        await _devApplyDateChange(sideTask.id, sideTask.due_date, newSideDue, {
+          source: 'side_cascade',
+          reason: `${reasonPrefix || ''}${task.step_name} + ${sStep.offset||0} 工作天`,
+        });
+      }
+    } catch(e) { console.warn('[side cascade]', e); }
+  }
+}
+
 async function _devApplyDateChange(taskId, oldDate, newDate, opts = {}) {
   // 若使用者選到週末 / 國定假日 → 自動 snap 到下一個工作日
   if (newDate && !_isWorkdayStr(newDate)) {
@@ -14511,6 +14545,11 @@ async function _devApplyDateChange(taskId, oldDate, newDate, opts = {}) {
     task.due_date = newDate;
     if (opts.shiftBaseline) task.expected_date = newDate;
     await _devSyncCalendarSubtaskDate(task, newDate);
+
+    // 副線 due_date 聯動(trigger 任務的 due_date 變動時)
+    if (opts.source !== 'side_cascade' && p && newDate) {
+      await _devCascadeSidesByDate(p, task, newDate, `隨 ${task.step_name} 預計完成日變動 · `);
+    }
   }
 }
 
