@@ -28221,7 +28221,7 @@ function renderJournal() {
     };
 
     // 排序:逾期排前 → 早到期
-    const _upcomingSorted = mergedUpcoming.sort((a,b) => {
+    const _upcomingSortedRaw = mergedUpcoming.sort((a,b) => {
       const aDt = earliestForMeJ(a);
       const bDt = earliestForMeJ(b);
       const aOv = aDt && aDt < todayStr;
@@ -28229,6 +28229,29 @@ function renderJournal() {
       if (aOv !== bOv) return aOv ? -1 : 1;
       return (aDt||'').localeCompare(bDt||'');
     });
+    // 折疊同標題循環事件:只留最早一筆,其他用 chip 顯示筆數 + hover 顯示日期
+    const _foldByTitleJ = (arr) => {
+      const groups = new Map();
+      for (const ev of arr) {
+        const key = (ev.title || '').trim();
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(ev);
+      }
+      const folded = [];
+      for (const [, list] of groups) {
+        list.sort((a,b) => (earliestForMeJ(a)||'').localeCompare(earliestForMeJ(b)||''));
+        const head = list[0];
+        if (list.length > 1) {
+          head.__foldCount = list.length - 1;
+          head.__foldDates = list.slice(1).map(x => (earliestForMeJ(x)||'').slice(5)).filter(Boolean);
+        }
+        folded.push(head);
+      }
+      return folded;
+    };
+    const _ovGroup  = _upcomingSortedRaw.filter(e => (earliestForMeJ(e) || '') < todayStr);
+    const _futGroup = _upcomingSortedRaw.filter(e => (earliestForMeJ(e) || '') >= todayStr);
+    const _upcomingSorted = [..._foldByTitleJ(_ovGroup), ..._foldByTitleJ(_futGroup)];
     const upcomingHtml = _upcomingSorted.length === 0 ? '' : `
       <div class="card" style="margin-bottom:16px;border-left:4px solid #f57c00">
         <div style="font-size:13px;font-weight:700;margin-bottom:10px;color:#e65100">📋 你的近期任務 & 你的過期任務</div>
@@ -28244,10 +28267,14 @@ function renderJournal() {
               const dueTxt = s.due_date ? (isOv ? `⚠ 逾期 ${s.due_date.slice(5)}` : isTd ? `⏰ 今日` : `📅 ${s.due_date.slice(5)}`) : '';
               return `<span style="color:${isOv?'#e53935':isTd?'#e65100':'#999'}">${s.text}${dueTxt ? `（${dueTxt}）` : ''}</span>`;
             }).join('　');
+            const foldChip = ev.__foldCount
+              ? `<span title="${(ev.__foldDates||[]).join('、')}" style="font-size:10px;background:#e0e0e0;color:#555;padding:1px 7px;border-radius:9px;font-weight:600">同類 +${ev.__foldCount}</span>`
+              : '';
             return `<div style="display:flex;align-items:center;gap:12px;padding:7px 10px;border-radius:8px;background:${bg}">
               <span style="font-size:12px;font-weight:700;color:${color};min-width:68px;white-space:nowrap;flex-shrink:0">${label}</span>
               <div style="flex:1;min-width:0;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
                 <span style="font-size:14px;font-weight:700;color:#1a1a1a;white-space:nowrap">${ev.title}</span>
+                ${foldChip}
                 ${subs.length ? `<span style="font-size:11px;color:#999">${subsHtml}</span>` : ''}
               </div>
             </div>`;
