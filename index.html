@@ -13965,12 +13965,7 @@ function _devOpenReviewModal(project, task) {
           </div>
         </div>
         <div id="rr-${v.id}" style="display:none">
-          <input class="form-control" id="rrn-${v.id}" placeholder="校正原因(必填)" style="margin-bottom:6px">
-          <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)">
-            <span>預計延後</span>
-            <input type="number" id="rrd-${v.id}" value="5" min="1" style="width:60px;padding:2px 6px;font-size:11px;border:1px solid var(--border);border-radius:3px">
-            <span>個工作天</span>
-          </div>
+          <input class="form-control" id="rrn-${v.id}" placeholder="校正原因(必填)">
         </div>
       </div>`).join('')}
     </div>
@@ -14005,8 +14000,7 @@ function _devOpenReviewModal(project, task) {
       const results = activeVariants.map(v => {
         const decision = document.querySelector(`input[name="rv-${v.id}"]:checked`)?.value;
         const reason = document.getElementById(`rrn-${v.id}`)?.value.trim() || '';
-        const days = parseInt(document.getElementById(`rrd-${v.id}`)?.value) || 5;
-        return { variant_id: v.id, decision, reason, delay_days: days };
+        return { variant_id: v.id, decision, reason };
       });
       const rejected = results.filter(r => r.decision === 'reject');
       const missing = rejected.filter(r => !r.reason);
