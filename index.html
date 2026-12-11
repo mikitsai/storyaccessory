@@ -14072,7 +14072,6 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
       date: today,
       decision: r.decision,
       reason: r.reason || null,
-      delay_days: r.decision === 'reject' ? r.delay_days : 0,
       reviewer_id: state.user?.id || null,
       reviewer_name: state.profile?.name || '',
     };
@@ -14149,7 +14148,7 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
 
     // Step 2: 把 insertBefore 以後「尚未完成」的 task 的 due_date 往後推 totalShiftDays 個工作天
     for (const t of shiftOrderTasks) {
-      if (t.status === '已完成' || t.status === '取消') continue;
+      if (t.status === '完成' || t.status === '取消') continue;
       if (!t.due_date) continue;
       try {
         const newDue = _shiftWorkdays(t.due_date, totalShiftDays);
@@ -16458,18 +16457,24 @@ window._devResetOneDueDate = async function(taskId) {
   renderApp();
 };
 
-// 復原排程:把所有未完成 main 任務的 due_date 重置回 expected_date
+// 復原排程:把所有未完成任務(main + side + custom)的 due_date 重置回 expected_date
 window._devResetDuesToExpected = async function(projectId) {
   const p = (state.data.dev||[]).find(x => x.id === projectId);
   if (!p) return;
   const targets = (p.dev_tasks||[]).filter(t =>
-    t.step_group === 'main' &&
     t.status !== '完成' && t.status !== '取消' &&
     t.expected_date && t.due_date && t.due_date !== t.expected_date
   );
   if (!targets.length) { showToast('沒有被推離原始排程的未完成任務','info'); return; }
   const maxPushed = targets.reduce((m,t) => Math.max(m, Math.abs(_workdaysDiff(t.expected_date, t.due_date))), 0);
-  if (!confirm(`將把「${p.name}」裡 ${targets.length} 筆未完成任務的 due_date 復原成 expected_date。\n\n(目前最大被推 ${maxPushed} 工作天)\n\n已完成任務不會動,也可以從「⚡ PM 處理」補跑決策。繼續?`)) return;
+  const mainCount = targets.filter(t => t.step_group === 'main').length;
+  const sideCount = targets.filter(t => t.step_group === 'side').length;
+  const customCount = targets.filter(t => t.step_group === 'custom').length;
+  const parts = [];
+  if (mainCount) parts.push(`主線 ${mainCount}`);
+  if (sideCount) parts.push(`副線 ${sideCount}`);
+  if (customCount) parts.push(`自訂 ${customCount}`);
+  if (!confirm(`將把「${p.name}」裡 ${targets.length} 筆未完成任務(${parts.join(' · ')})的 due_date 復原成 expected_date。\n\n(目前最大被推 ${maxPushed} 工作天)\n\n已完成任務不會動,也可以從「⚡ PM 處理」補跑決策。繼續?`)) return;
   let ok = 0;
   for (const t of targets) {
     try {
