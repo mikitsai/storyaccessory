@@ -13413,51 +13413,26 @@ function _renderDevTaskRow(task, project) {
       ${_devStdDaysChip(task, isCancelled)}
       ${task.completed_at ? (() => {
         const _cd = task.completed_at.slice(0,10);
+        // 用 baseline(expected_date)作為歸責基準;due_date 只是當前承諾
         const _base = task.expected_date;
         const _due = task.due_date;
-        // ── 新 KPI chip:本人實際耗時 vs 本人預期耗時 ──
-        // 1. 找前一個 main 任務(order_num 最近的)
-        const _mains = (project?.dev_tasks||[])
-          .filter(x => x.pipeline === task.pipeline && x.step_group === 'main')
-          .sort((a,b) => (a.order_num||0) - (b.order_num||0));
-        const _myIdx = _mains.findIndex(x => x.id === task.id);
-        const _prev = _myIdx > 0 ? _mains[_myIdx - 1] : null;
-        const _prevDone = _prev?.completed_at ? _prev.completed_at.slice(0,10) : null;
-        const _prevExp  = _prev?.expected_date || null;
         let _diffChip = '';
-        if (_base && _cd) {
-          // 本人預期工作天 M:上一步 expected → 本任務 expected 的工作天差
-          // 本人實際工作天 N:上一步 completed(或 expected 若上一步沒資料) → 本任務 completed 的工作天差
-          let _M = null, _N = null, _accel = null;
-          if (_prevExp) { try { _M = _workdaysDiff(_prevExp, _base); } catch(e){} }
-          const _startRef = _prevDone || _prevExp;
-          if (_startRef) { try { _N = _workdaysDiff(_startRef, _cd); } catch(e){} }
-          if (_M != null && _N != null) _accel = _M - _N;
-          // 前端 X 天:上一步 expected → 上一步 completed 的差(正=前端提前、負=前端延遲)
-          let _X = null;
-          if (_prevExp && _prevDone) { try { _X = _workdaysDiff(_prevDone, _prevExp); } catch(e){} }
-          const _tip = `預期 ${_M ?? '—'} 工作天 / 實際 ${_N ?? '—'} 工作天${_X!=null?` · 前端${_X>=0?'提前':'延遲'} ${Math.abs(_X)} 天`:''}`;
-          // 主 chip:本人加速 / 準時 / 超時
-          if (_accel != null) {
-            if (_accel > 0) {
-              _diffChip += `<span title="${_tip}" style="font-size:10px;color:#1565c0;background:#e3f2fd;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600">本人加速 ${_accel} 天</span>`;
-            } else if (_accel < 0) {
-              _diffChip += `<span title="${_tip}" style="font-size:10px;color:#c62828;background:#ffebee;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600">本人超時 ${-_accel} 天</span>`;
+        if (_cd) {
+          const _late = _base ? _daysDiff(_base, _cd) : null;   // vs baseline(歸責)
+          const _pushed = (_base && _due) ? _daysDiff(_base, _due) : 0;   // 上游推了幾天
+          const _vsDue = _due ? _daysDiff(_due, _cd) : null;    // vs 當前承諾
+          if (_late !== null && _late > 0) {
+            if (_pushed > 0 && _vsDue !== null && _vsDue <= 0) {
+              // 被推但在承諾內交 → 黃色,非 KPI
+              _diffChip = `<span style="font-size:10px;color:#f57c00;background:#fff8e1;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="原定 ${_base},被上游推至 ${_due},準時交">🔁 被推 ${_late} 天</span>`;
             } else {
-              _diffChip += `<span title="${_tip}" style="font-size:10px;color:#2e7d32;background:#e8f5e9;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600">本人準時</span>`;
+              // 真的本人晚
+              _diffChip = `<span style="font-size:10px;color:#c62828;background:#ffebee;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="原定 ${_base}">⚠ 延 ${_late} 天</span>`;
             }
-          } else if (_due) {
-            // 第一個任務沒有前一步可比,退回舊邏輯用 vs due_date
-            const _vsDue = _daysDiff(_due, _cd);
-            if (_vsDue < 0) _diffChip += `<span style="font-size:10px;color:#1565c0;background:#e3f2fd;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600">本人加速 ${-_vsDue} 天</span>`;
-            else if (_vsDue > 0) _diffChip += `<span style="font-size:10px;color:#c62828;background:#ffebee;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600">本人超時 ${_vsDue} 天</span>`;
-            else _diffChip += `<span style="font-size:10px;color:#2e7d32;background:#e8f5e9;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600">本人準時</span>`;
-          }
-          // 副 chip:前端提前 / 前端延遲
-          if (_X != null && _X > 0) {
-            _diffChip += `<span style="font-size:10px;color:#0d47a1;background:#f0f7ff;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600">前端提前 ${_X} 天</span>`;
-          } else if (_X != null && _X < 0) {
-            _diffChip += `<span style="font-size:10px;color:#b25a1a;background:#fff3f0;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600">前端延遲 ${-_X} 天</span>`;
+          } else if (_vsDue !== null && _vsDue < 0) {
+            // 真的在 due_date 之前就交 → 顯示提早(用 vs due 不用 vs baseline,
+            // 因為 baseline 可能已被 PM 拉前,chip 顯示比 due 早才有意義)
+            _diffChip = `<span style="font-size:10px;color:#1565c0;background:#e3f2fd;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="比承諾日 ${_due} 早交">⚡ 提早 ${-_vsDue} 天</span>`;
           }
         }
         // 若有延遲原因附註,顯示小字
