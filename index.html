@@ -15094,8 +15094,21 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
       </div>
     </div>` : ''}
     ${laterTasks.length ? `
+    <div style="padding:10px 12px;background:#e8f5e9;border-radius:6px;margin-bottom:10px;border-left:3px solid #2e7d32">
+      <div style="font-size:12px;font-weight:700;color:#2e7d32;margin-bottom:6px">📐 新日期算法</div>
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin:0;font-size:12px">
+          <input type="radio" name="dt-mode" value="shift" checked style="margin-top:2px">
+          <div><b>保留原本間隔</b> <span style="color:var(--muted)">(每筆 ${shiftArrow} ${shiftWord} ${Math.abs(deltaDays)} 天)</span></div>
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin:0;font-size:12px">
+          <input type="radio" name="dt-mode" value="reflow" style="margin-top:2px">
+          <div><b>依模板工作天重排</b> <span style="color:var(--muted)">(從完成日 ${_actualShow} 開始,依模板一步一步往後排)</span></div>
+        </label>
+      </div>
+    </div>
     <div style="padding:8px 10px;background:#f5f5f5;border-radius:6px;margin-bottom:10px;font-size:12px">
-      勾選要連動 ${shiftArrow} ${shiftWord} ${Math.abs(deltaDays)} 天的任務(預設全選,可只勾前幾個)
+      勾選要連動的任務(預設全選,可只勾前幾個)
     </div>
     <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
       <button type="button" onclick="document.querySelectorAll('#dt-shift-table input[type=checkbox]').forEach(c=>c.checked=true)" class="btn btn-sm btn-outline" style="font-size:11px">✓ 全選</button>
@@ -15136,18 +15149,54 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
       }
       // 讀「延遲責任」(只有延遲才會問,提早不問)
       const blame = isLate ? (document.querySelector('input[name="dt-blame"]:checked')?.value || 'self') : 'self';
+      const mode = document.querySelector('input[name="dt-mode"]:checked')?.value || 'shift';
+
+      // 若選「依模板重排」:以完成日期為起點,從這任務的下一步往下用 template days 累加
+      let reflowMap = null;
+      if (mode === 'reflow') {
+        reflowMap = {};
+        const baseDate = completionDate || _localToday();
+        // 以 task.pipeline 為主(多 pipeline 的話,各自處理)
+        const pipelines = [...new Set(toShift.map(t => t.pipeline))];
+        for (const pl of pipelines) {
+          const tpl = PIPELINE_TEMPLATES[pl];
+          if (!tpl?.main) continue;
+          const startIdx = tpl.main.findIndex(s => s.key === task.step_key);
+          if (startIdx < 0) continue;
+          let cursor = new Date(baseDate + 'T00:00:00');
+          const dateByKey = {};
+          for (let i = startIdx + 1; i < tpl.main.length; i++) {
+            const step = tpl.main[i];
+            const stepStart = step.after && dateByKey[step.after]
+              ? new Date(dateByKey[step.after] + 'T00:00:00')
+              : new Date(cursor);
+            const dueD = addWorkdays(stepStart, step.days || 1);
+            const dueStr = `${dueD.getFullYear()}-${String(dueD.getMonth()+1).padStart(2,'0')}-${String(dueD.getDate()).padStart(2,'0')}`;
+            dateByKey[step.key] = dueStr;
+            if (!step.parallel && !step.after) cursor = dueD;
+          }
+          reflowMap[pl] = dateByKey;
+        }
+      }
+
       for (const t of toShift) {
-        const newDate = _shiftDate(t.due_date, deltaDays);
+        let newDate;
+        if (mode === 'reflow') {
+          newDate = reflowMap?.[t.pipeline]?.[t.step_key];
+          if (!newDate) continue; // 模板沒這一步 → 跳過
+        } else {
+          newDate = _shiftDate(t.due_date, deltaDays);
+        }
         // 上游造成 → baseline(expected_date)跟著推,等於「赦免」下游
         // 本人造成 → 只動 due_date,下游 baseline 維持(他們之後要加油)
         await _devApplyDateChange(t.id, t.due_date, newDate, {
           source: 'pm_decision',
-          reason: `${task.step_name} ${word} ${Math.abs(deltaDays)} 天 · 連帶${shiftWord}` + (blame==='upstream'?' (上游歸責 → 一併同步基準)':' (本人歸責 → 不動基準)'),
+          reason: `${task.step_name} ${word} ${Math.abs(deltaDays)} 天 · ` + (mode==='reflow' ? `依模板從 ${completionDate||_localToday()} 重排` : `連帶${shiftWord}`) + (blame==='upstream'?' (上游歸責 → 一併同步基準)':' (本人歸責 → 不動基準)'),
           shiftBaseline: blame === 'upstream',
         });
       }
       await db.from('dev_tasks').update({ notes: null }).eq('id', taskId);
-      showToast(toShift.length ? `已${shiftWord} ${toShift.length} 個任務 (${blame==='upstream'?'一併赦免 baseline':'baseline 不動'})` : '已記錄,未順延後續');
+      showToast(toShift.length ? `已更新 ${toShift.length} 個任務 (${mode==='reflow'?'依模板重排':shiftWord})` : '已記錄,未順延後續');
       closeModal();
       await loadDev();
       try { await loadCalendarEvents?.(); } catch(e) {}
