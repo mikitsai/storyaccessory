@@ -29172,23 +29172,26 @@ window.modalEditJournal = async function(existingId = null, forceNew = false) {
   // — 用來自動帶入「🔄 進行中 / 待跟進」欄位,方便延續追蹤
   const _pickPrevInProgress = () => {
     if (existing) return [];  // 編輯既有日誌就不要蓋掉
+    // 只看「最近一次有寫日誌的那一天」(通常就是前一個工作天)
+    // 不再往更早的日期找,避免使用者在前一天刪掉的項目又從更早的日誌被帶回來
     const hist = (jd.history||[])
       .filter(l => l.user_id === myId && l.date && l.date < logDate)
       .sort((a,b) => (b.date||'').localeCompare(a.date||''));
-    for (const l of hist) {
-      const raw = l.fields?.in_progress;
-      if (!raw) continue;
-      if (Array.isArray(raw)) {
-        const items = raw.filter(i => i?.desc);
-        if (items.length) return items.map(i => ({ desc: i.desc, qty: i.qty||'', _carried: true, _from: l.date }));
-      } else if (typeof raw === 'string' && raw.trim()) {
-        let parts = raw.split(/[\n、]/).map(s => s.trim()).filter(Boolean);
-        if (parts.length === 1) {
-          const bySpace = raw.split(/\s{2,}/).map(s => s.trim()).filter(Boolean);
-          if (bySpace.length > 1) parts = bySpace;
-        }
-        if (parts.length) return parts.map(desc => ({ desc, qty:'', _carried: true, _from: l.date }));
+    const latest = hist[0];
+    if (!latest) return [];
+    const raw = latest.fields?.in_progress;
+    if (!raw) return [];
+    if (Array.isArray(raw)) {
+      const items = raw.filter(i => i?.desc);
+      return items.map(i => ({ desc: i.desc, qty: i.qty||'', _carried: true, _from: latest.date }));
+    }
+    if (typeof raw === 'string' && raw.trim()) {
+      let parts = raw.split(/[\n、]/).map(s => s.trim()).filter(Boolean);
+      if (parts.length === 1) {
+        const bySpace = raw.split(/\s{2,}/).map(s => s.trim()).filter(Boolean);
+        if (bySpace.length > 1) parts = bySpace;
       }
+      return parts.map(desc => ({ desc, qty:'', _carried: true, _from: latest.date }));
     }
     return [];
   };
