@@ -15200,6 +15200,7 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
     <div style="padding:10px 12px;background:#e8f5e9;border-radius:6px;margin-bottom:10px;border-left:3px solid #2e7d32">
       <div style="font-size:12px;font-weight:700;color:#2e7d32;margin-bottom:6px">📐 新日期算法</div>
       <div style="display:flex;flex-direction:column;gap:4px">
+        ${isLate ? `
         <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin:0;font-size:12px">
           <input type="radio" name="dt-mode" value="reflow" checked style="margin-top:2px">
           <div><b>依模板工作天重排</b> <span style="color:var(--muted)">(從完成日 ${_actualShow} 開始,依模板一步一步往後排 — 推薦)</span></div>
@@ -15208,6 +15209,20 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
           <input type="radio" name="dt-mode" value="shift" style="margin-top:2px">
           <div><b>保留原本間隔</b> <span style="color:var(--muted)">(每筆 ${shiftArrow} ${shiftWord} ${Math.abs(deltaDays)} 天)</span></div>
         </label>
+        ` : `
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin:0;font-size:12px">
+          <input type="radio" name="dt-mode" value="keep" checked style="margin-top:2px">
+          <div><b>保留 buffer(後面不動)</b> <span style="color:var(--muted)">(提早 ${Math.abs(deltaDays)} 天的時間留給後面當緩衝,預定完成日維持不變 — 推薦)</span></div>
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin:0;font-size:12px">
+          <input type="radio" name="dt-mode" value="reflow" style="margin-top:2px">
+          <div><b>依模板工作天重排</b> <span style="color:var(--muted)">(從完成日 ${_actualShow} 開始,後面全部跟著拉前)</span></div>
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin:0;font-size:12px">
+          <input type="radio" name="dt-mode" value="shift" style="margin-top:2px">
+          <div><b>一律拉前 ${Math.abs(deltaDays)} 天</b> <span style="color:var(--muted)">(後面每筆都往前推 ${Math.abs(deltaDays)} 天,整個專案提早完成)</span></div>
+        </label>
+        `}
       </div>
     </div>
     <div style="padding:8px 10px;background:#f5f5f5;border-radius:6px;margin-bottom:10px;font-size:12px">
@@ -15246,13 +15261,23 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
     </div>` : '<div style="padding:16px;text-align:center;color:var(--muted)">沒有後續任務可連動</div>'}
   `, [
     { label:`${shiftArrow} 套用到勾選的`, primary:true, onclick: async () => {
+      // 讀「延遲責任」(只有延遲才會問,提早不問)
+      const blame = isLate ? (document.querySelector('input[name="dt-blame"]:checked')?.value || 'self') : 'self';
+      const mode = document.querySelector('input[name="dt-mode"]:checked')?.value || 'shift';
+      // 保留 buffer 模式:提早但不動後面 → 只需清 note、不改日期
+      if (mode === 'keep') {
+        await db.from('dev_tasks').update({ notes: null }).eq('id', taskId);
+        showToast(`已記錄 · 保留 ${Math.abs(deltaDays)} 天 buffer 給後面`);
+        closeModal();
+        await loadDev();
+        try { await loadCalendarEvents?.(); } catch(e) {}
+        renderApp();
+        return;
+      }
       const toShift = laterTasks.filter(t => document.getElementById(`dt-shift-${t.id}`)?.checked);
       if (!toShift.length && laterTasks.length) {
         if (!confirm('沒勾任何任務,要只標記完成不順延嗎?')) return;
       }
-      // 讀「延遲責任」(只有延遲才會問,提早不問)
-      const blame = isLate ? (document.querySelector('input[name="dt-blame"]:checked')?.value || 'self') : 'self';
-      const mode = document.querySelector('input[name="dt-mode"]:checked')?.value || 'shift';
 
       // 若選「依模板重排」:以完成日期為起點,保留此專案成立時自訂的區間
       // 取 expected_date 作為「專案當初自訂的工作天間隔」基準,每一步往下累加該間隔
