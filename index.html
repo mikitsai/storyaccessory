@@ -13434,6 +13434,20 @@ function _renderDevTaskRow(task, project) {
             // 因為 baseline 可能已被 PM 拉前,chip 顯示比 due 早才有意義)
             _diffChip = `<span style="font-size:10px;color:#1565c0;background:#e3f2fd;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="比承諾日 ${_due} 早交">⚡ 提早 ${-_vsDue} 天</span>`;
           }
+          // 「花 N 天」= 實際耗時(前一個 main 任務的 completed_at → 本任務 completed_at,工作天)
+          const _mains = (project?.dev_tasks||[])
+            .filter(x => x.pipeline === task.pipeline && x.step_group === 'main')
+            .sort((a,b) => (a.order_num||0) - (b.order_num||0));
+          const _myIdx = _mains.findIndex(x => x.id === task.id);
+          const _prev = _myIdx > 0 ? _mains[_myIdx - 1] : null;
+          const _prevDone = _prev?.completed_at ? _prev.completed_at.slice(0,10) : null;
+          if (_prevDone && _cd) {
+            let _spent = null;
+            try { _spent = _workdaysDiff(_prevDone, _cd); } catch(e){}
+            if (_spent != null && _spent >= 0) {
+              _diffChip += `<span style="font-size:10px;color:#555;background:#f0f0f0;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="實際花費工作天(從上一個任務完成算起)">花 ${_spent} 天</span>`;
+            }
+          }
         }
         // 若有延遲原因附註,顯示小字
         const _reasonMatch = (task.notes||'').match(/\[delay_reason:(.*?)\]/);
