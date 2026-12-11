@@ -13439,13 +13439,15 @@ function _renderDevTaskRow(task, project) {
         const _reasonMatch = (task.notes||'').match(/\[delay_reason:(.*?)\]/);
         const _reasonChip = _reasonMatch ? `<span style="font-size:10px;color:var(--muted);margin-left:4px" title="延遲原因">📝 ${_reasonMatch[1]}</span>` : '';
         // PM 可重跑決策視窗(萬一當初沒跳或被關掉)
+        // 若 notes 有 [pm_decided] 標記 → PM 已處理過,不再顯示按鈕
         const _me2 = state.user?.id;
         const _ep3 = effectiveProfile() || {};
         const _amPM2 = project && (project.pm_id === _me2 || _ep3.role === 'admin' || _ep3.email === 'cailing0516@gmail.com');
         const _deltaPm = _due ? _daysDiff(_due, _cd) : 0;
-        const _pmBtn = (_amPM2 && _deltaPm !== 0)
+        const _pmDone = /\[pm_decided/.test(task.notes||'');
+        const _pmBtn = (_amPM2 && _deltaPm !== 0 && !_pmDone)
           ? `<button style="border:none;background:#e65100;color:#fff;font-size:9px;padding:1px 6px;border-radius:3px;margin-left:4px;cursor:pointer" onclick="event.stopPropagation();window._devPmDecideTiming('${task.id}')" title="重新打開 PM 決策視窗">⚡ PM 處理</button>`
-          : '';
+          : (_pmDone ? `<span style="font-size:9px;color:#999;margin-left:4px" title="PM 已處理過">✓ PM 已處理</span>` : '');
         return `<span style="font-size:10px;color:#2e7d32;margin-left:6px">
           ✓ <input type="date" value="${_cd}"
             onchange="window._devEditCompletedDate('${task.id}',this.value)"
@@ -15104,8 +15106,9 @@ window._devPmDecideTiming = async function(taskId) {
   const completedDate = task.completed_at ? task.completed_at.slice(0,10) : today;
   const delta = _daysDiff(task.due_date || completedDate, completedDate);
   if (delta === 0) {
-    // 沒差沒得選,只清除 note
-    await db.from('dev_tasks').update({ notes: null }).eq('id', taskId);
+    // 沒差沒得選,寫 [pm_decided] 標記
+    const _nowTag = `[pm_decided:${new Date().toISOString().slice(0,10)}]`;
+    await db.from('dev_tasks').update({ notes: _nowTag }).eq('id', taskId);
     await loadDev();
     renderApp();
     return;
@@ -15239,9 +15242,10 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
       // 讀「延遲責任」(只有延遲才會問,提早不問)
       const blame = isLate ? (document.querySelector('input[name="dt-blame"]:checked')?.value || 'self') : 'self';
       const mode = document.querySelector('input[name="dt-mode"]:checked')?.value || 'shift';
-      // 保留 buffer 模式:提早但不動後面 → 只需清 note、不改日期
+      // 保留 buffer 模式:提早但不動後面 → 只需寫決策標記、不改日期
       if (mode === 'keep') {
-        await db.from('dev_tasks').update({ notes: null }).eq('id', taskId);
+        const _tag = `[pm_decided:keep:${new Date().toISOString().slice(0,10)}]`;
+        await db.from('dev_tasks').update({ notes: _tag }).eq('id', taskId);
         showToast(`已記錄 · 保留 ${Math.abs(deltaDays)} 天 buffer 給後面`);
         closeModal();
         await loadDev();
@@ -15298,7 +15302,8 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
           shiftBaseline: blame === 'upstream',
         });
       }
-      await db.from('dev_tasks').update({ notes: null }).eq('id', taskId);
+      const _tagApply = `[pm_decided:${mode}:${new Date().toISOString().slice(0,10)}]`;
+      await db.from('dev_tasks').update({ notes: _tagApply }).eq('id', taskId);
       showToast(toShift.length ? `已更新 ${toShift.length} 個任務 (${mode==='reflow'?'依模板重排':shiftWord})` : '已記錄,未順延後續');
       closeModal();
       await loadDev();
@@ -15306,10 +15311,16 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
       renderApp();
     }},
     { label:'維持原計畫', onclick: async () => {
-      await db.from('dev_tasks').update({ notes: null }).eq('id', taskId);
-      closeModal();
-      await loadDev();
-      renderApp();
+      try {
+        const _tagKeep = `[pm_decided:keep:${new Date().toISOString().slice(0,10)}]`;
+        await db.from('dev_tasks').update({ notes: _tagKeep }).eq('id', taskId);
+        closeModal();
+        await loadDev();
+        renderApp();
+      } catch(e) {
+        console.error('[維持原計畫]', e);
+        showToast('更新失敗:' + (e?.message||e), 'error');
+      }
     }},
   ], { wide: true });
 };
