@@ -13433,6 +13433,9 @@ function _renderDevTaskRow(task, project) {
             // 真的在 due_date 之前就交 → 顯示提早(用 vs due 不用 vs baseline,
             // 因為 baseline 可能已被 PM 拉前,chip 顯示比 due 早才有意義)
             _diffChip = `<span style="font-size:10px;color:#1565c0;background:#e3f2fd;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="比承諾日 ${_due} 早交">⚡ 提早 ${-_vsDue} 天</span>`;
+          } else if (_vsDue === 0 || (_late === 0)) {
+            // 完全準時交 → 綠色準時 chip
+            _diffChip = `<span style="font-size:10px;color:#2e7d32;background:#e8f5e9;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="依 ${_due||_base} 準時交">✓ 準時</span>`;
           }
           // 「花 N 天」= 實際耗時(前一個 main 任務的 completed_at → 本任務 completed_at,工作天)
           const _mains = (project?.dev_tasks||[])
