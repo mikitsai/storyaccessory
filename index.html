@@ -13256,7 +13256,7 @@ function _renderDevDetail(id) {
         <button class="btn btn-sm btn-outline" onclick="window._devShowAllDateLog('${p.id}')" style="background:#f3e5f5;color:#6a1b9a" title="看全專案每筆任務的日期變動歷程">📜 日期變動總覽</button>
         <button class="btn btn-sm btn-outline" onclick="window._devUndoBatch('${p.id}')" style="background:#fce4ec;color:#c2185b" title="還原最近一批日期變更">⟲ 復原最近變更</button>
         <button class="btn btn-sm btn-outline" onclick="window._devReflowDates('${p.id}')" style="background:#fff3e0;color:#e65100" title="從某個日期起,未完成任務依模板工作天重排,再手動微調">⚙ 重排未完成日期</button>
-        <button class="btn btn-sm btn-outline" onclick="window._devResetDuesToExpected('${p.id}')" style="background:#e8f5e9;color:#2e7d32" title="把所有未完成任務的 due_date 重置回 expected_date(原始排程)">🔄 復原排程</button>
+        ${((effectiveProfile()||{}).role === 'admin' || (effectiveProfile()||{}).email === 'cailing0516@gmail.com' || state.user?.email === 'cailing0516@gmail.com') ? `<button class="btn btn-sm btn-outline" onclick="window._devResetDuesToExpected('${p.id}')" style="background:#ffebee;color:#c62828;border-color:#ef9a9a" title="⚠ 補救工具:把所有未完成任務的 due_date 重置回 expected_date(會抹掉 PM 歷次調整)">⚠ 復原排程(補救用)</button>` : ''}
         <button class="btn btn-sm btn-outline" onclick="window._devRebuildCalendar('${p.id}')" style="background:#e3f2fd;color:#1565c0">🔄 重建行事曆</button>
         <button class="btn btn-sm" style="background:#ffebee;color:#c62828" onclick="window._devDeleteProject('${p.id}')">🗑 刪除專案</button>
       </div>
@@ -13484,17 +13484,14 @@ function _renderDevTaskRow(task, project) {
         const _notStarted = project?.start_date && project.start_date > _localToday();
         const base = task.expected_date;
         const cur = task.due_date;
-        // 副日期:只在 due≠expected 時顯示(原定 + delta)
+        // 副日期:只在 due≠expected 時顯示(原定 + delta,純顯示不可改)
         let subLineHtml = '';
         if (base && cur && base !== cur && !isCancelled) {
           const delta = _daysDiff(base, cur);  // 正=被推,負=被拉前
           const sign = delta > 0 ? '+' : '';
           const color = delta > 0 ? '#b08968' : '#1565c0';
-          const resetBtn = !isDone
-            ? `<button onclick="event.stopPropagation();window._devResetOneDueDate('${task.id}')" title="把 due_date 復原回原定日 ${base}" style="background:none;border:none;cursor:pointer;color:#2e7d32;font-size:10px;padding:0;margin-left:3px">↶</button>`
-            : '';
           const mmdd = base.slice(5);
-          subLineHtml = `<div style="font-size:10px;color:${color};margin-top:2px;line-height:1.3" title="專案成立時排定 ${base} · 目前 ${delta>0?'被推':'被拉前'} ${Math.abs(delta)} 天">原定 ${mmdd} ${sign}${delta} 天${resetBtn}</div>`;
+          subLineHtml = `<div style="font-size:10px;color:${color};margin-top:2px;line-height:1.3" title="專案成立時排定 ${base} · 目前 ${delta>0?'被推':'被拉前'} ${Math.abs(delta)} 天">原定 ${mmdd} ${sign}${delta} 天</div>`;
         }
         const borderCol = (base && cur && base !== cur && !isDone && !isCancelled)
           ? '#f57c00'
