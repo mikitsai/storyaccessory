@@ -11854,8 +11854,14 @@ function renderDev() {
         })()}
       </span>
     </div>
-    ${(tab==='all'?projects:activeProjects).length === 0 ? `<div class="card"><div class="empty"><div class="empty-icon">🛠️</div><p>${tab==='all'?'尚無專案':'目前沒有進行中的專案'}</p></div></div>` :
-      (tab==='all'?projects:activeProjects).map(p => _renderDevProjectCard(p)).join('')}`;
+    ${(() => {
+      // 全部專案 tab 也套用「顯示已完成」勾選狀態(取消永遠不顯示)
+      const list = tab === 'all'
+        ? projects.filter(p => p.status !== '取消' && (showDone || p.status !== '完成'))
+        : activeProjects;
+      if (list.length === 0) return `<div class="card"><div class="empty"><div class="empty-icon">🛠️</div><p>${tab==='all'?(showDone?'尚無專案':'目前沒有進行中/暫停的專案'):'目前沒有進行中的專案'}</p></div></div>`;
+      return list.map(p => _renderDevProjectCard(p)).join('');
+    })()}`;
 }
 
 // 🎯 快速瀏覽儀表(預設首屏)
@@ -14097,8 +14103,9 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
   let appendCount = 0;
   if (opts.appendTasks && opts.appendTasks.length && rejectedCount > 0) {
     const rerunDays = Math.max(1, parseInt(opts.rerunDays)||5);
-    const d0 = new Date(today + 'T00:00:00');
-    let cur = new Date(d0);
+    // 起點:本審查任務的完成日期(就是 PM 剛剛輸入的那個日期),不是今天
+    const startDate = completionDate || today;
+    let cur = new Date(startDate + 'T00:00:00');
     const p0 = state.data.dev.find(x => x.id === projectId);
     const allTasks = (p0?.dev_tasks||[]);
 
@@ -14109,8 +14116,21 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
     const maxOrder = Math.max(0, ...allTasks.map(t => t.order_num||0));
     const insertBefore = prodTask ? (prodTask.order_num||maxOrder+1) : (maxOrder + 1);
 
-    const v2Count = opts.appendTasks.length + 1; // +1 for review v2
-    const totalShiftDays = opts.appendTasks.length * rerunDays + 1; // 每筆 +rerunDays,再 +1 給審查
+    // 算每個 v2 任務要用的工作天(第一個用使用者輸入,其餘用模板預設)
+    const _templateDays = (pipeline, stepKey) => {
+      const tpl = PIPELINE_TEMPLATES[pipeline];
+      const step = tpl?.main?.find(s => s.key === stepKey);
+      return step?.days || 1;
+    };
+    // sort by order_num 保證順序正確(rerunCandidates 已 sorted)
+    const appendList = opts.appendTasks;
+    const appendDaysList = appendList.map((rt, idx) => idx === 0 ? rerunDays : _templateDays(rt.pipeline, rt.step_key));
+
+    // 審查任務本身也要補一個 v2(下次再審),用模板的 days
+    const taskDef = allTasks.find(t => t.id === taskId);
+    const reviewDays = taskDef ? _templateDays(taskDef.pipeline, taskDef.step_key) : 1;
+    const totalShiftDays = appendDaysList.reduce((a,b) => a+b, 0) + reviewDays;
+    const v2Count = appendList.length + 1;
 
     // Step 1: 把 insertBefore 以後的所有 task 的 order_num 往後推 v2Count
     const shiftOrderTasks = allTasks.filter(t => (t.order_num||0) >= insertBefore);
@@ -14137,13 +14157,15 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
       } catch(e) { console.warn('[v2 shift due]', e); }
     }
 
-    // Step 3: 在 insertBefore 位置插入 v2 任務
+    // Step 3: 在 insertBefore 位置插入 v2 任務(日期從完成日依序累加各自的工作天)
     const inserts = [];
     let orderCursor = insertBefore;
-    for (const rt of opts.appendTasks) {
+    for (let i = 0; i < appendList.length; i++) {
+      const rt = appendList[i];
+      const stepDays = appendDaysList[i];
       const sameKeyCount = allTasks.filter(t => t.step_key === rt.step_key && t.pipeline === rt.pipeline && t.step_group === 'main').length;
       const round = sameKeyCount + 1;
-      cur = addWorkdays(cur, rerunDays);
+      cur = addWorkdays(cur, stepDays);
       const dueStr = `${cur.getFullYear()}-${String(cur.getMonth()+1).padStart(2,'0')}-${String(cur.getDate()).padStart(2,'0')}`;
       inserts.push({
         project_id: projectId,
@@ -14159,16 +14181,15 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
         expected_date: dueStr,
         due_date: dueStr,
         status: '未開始',
-        notes: `因 ${task?.step_name || '審查'} 校正新增 (v${round}) [v2_days:${rerunDays}]`,
+        notes: `因 ${task?.step_name || '審查'} 校正新增 (v${round}) [v2_days:${stepDays}]`,
       });
       appendCount++;
     }
     // 本次審查任務也要再追一個 v2(讓下次再審)
-    const taskDef = allTasks.find(t => t.id === taskId);
     if (taskDef) {
       const sameReviewCount = allTasks.filter(t => t.step_key === taskDef.step_key && t.pipeline === taskDef.pipeline).length;
       const reviewRound = sameReviewCount + 1;
-      cur = addWorkdays(cur, 1);
+      cur = addWorkdays(cur, reviewDays);
       const dueStr = `${cur.getFullYear()}-${String(cur.getMonth()+1).padStart(2,'0')}-${String(cur.getDate()).padStart(2,'0')}`;
       inserts.push({
         project_id: projectId,
@@ -14184,7 +14205,7 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
         expected_date: dueStr,
         due_date: dueStr,
         status: '未開始',
-        notes: `因校正新增重審 (v${reviewRound}) [v2_days:1]`,
+        notes: `因校正新增重審 (v${reviewRound}) [v2_days:${reviewDays}]`,
       });
     }
     if (inserts.length) {
@@ -15131,9 +15152,10 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
   const task = p?.dev_tasks?.find(t => t.id === taskId);
   if (!p || !task) return;
 
-  // 找所有後續未完成的任務
-  const laterTasks = (p.dev_tasks||[]).filter(t => (t.order_num||0) > (task.order_num||0) && t.status !== '完成' && t.status !== '取消')
+  // 找所有後續任務(含已完成/已取消,顯示用;可勾選的只有未完成未取消)
+  const laterTasksAll = (p.dev_tasks||[]).filter(t => (t.order_num||0) > (task.order_num||0))
     .sort((a,b) => (a.order_num||0) - (b.order_num||0));
+  const laterTasks = laterTasksAll.filter(t => t.status !== '完成' && t.status !== '取消');
   const isLate = deltaDays > 0;
   const emoji = isLate ? '⚠' : '✨';
   const word = isLate ? '延遲' : '提早';
@@ -15231,15 +15253,31 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
             <th style="padding:5px 6px;text-align:center;width:85px">新日期</th>
           </tr>
         </thead>
-        <tbody>${laterTasks.map((t,i) => {
-          const newDate = _shiftDate(t.due_date, deltaDays);
-          return `<tr data-stage="${t._stage}" style="border-top:1px solid #eee">
-            <td style="padding:5px 6px;text-align:center"><input type="checkbox" id="dt-shift-${t.id}" checked style="width:16px;height:16px;cursor:pointer;accent-color:${isLate?'#e65100':'#2e7d32'}"></td>
-            <td style="padding:5px 6px;font-size:11px;color:var(--muted)">${t._stage}</td>
-            <td style="padding:5px 6px;font-size:12px">${t.step_name}</td>
+        <tbody>${laterTasksAll.map((t,i) => {
+          // 附上 _stage(laterTasks 上面有設,laterTasksAll 自己補)
+          const tpl0 = PIPELINE_TEMPLATES[t.pipeline];
+          const step0 = (tpl0?.main||[]).find(s => s.key === t.step_key);
+          const _stage = step0?.stage || 'custom';
+          const isDoneT = t.status === '完成';
+          const isCancelT = t.status === '取消';
+          const isLocked = isDoneT || isCancelT;
+          const newDateShift = isLocked ? (t.due_date||'—') : _shiftDate(t.due_date, deltaDays);
+          const statusChip = isDoneT
+            ? `<span style="font-size:10px;background:#e8f5e9;color:#2e7d32;padding:1px 6px;border-radius:8px;margin-left:4px">已完成</span>`
+            : isCancelT
+            ? `<span style="font-size:10px;background:#f5f5f5;color:#999;padding:1px 6px;border-radius:8px;margin-left:4px">已取消</span>`
+            : '';
+          const rowStyle = isLocked ? 'border-top:1px solid #eee;background:#fafafa;opacity:.6' : 'border-top:1px solid #eee';
+          const checkbox = isLocked
+            ? `<input type="checkbox" disabled style="width:16px;height:16px;cursor:not-allowed">`
+            : `<input type="checkbox" id="dt-shift-${t.id}" checked style="width:16px;height:16px;cursor:pointer;accent-color:${isLate?'#e65100':'#2e7d32'}">`;
+          return `<tr data-stage="${_stage}" style="${rowStyle}">
+            <td style="padding:5px 6px;text-align:center">${checkbox}</td>
+            <td style="padding:5px 6px;font-size:11px;color:var(--muted)">${_stage}</td>
+            <td style="padding:5px 6px;font-size:12px">${t.step_name}${statusChip}</td>
             <td style="padding:5px 6px;font-size:11px;color:var(--muted)">${t.assignee_name||'—'}</td>
             <td style="padding:5px 6px;text-align:center;font-size:11px;font-family:monospace;color:var(--muted)">${t.due_date||'—'}</td>
-            <td style="padding:5px 6px;text-align:center;font-size:11px;font-family:monospace;color:${isLate?'#e65100':'#2e7d32'};font-weight:700">${newDate}</td>
+            <td class="dt-newdate" data-task-id="${t.id}" data-pipeline="${t.pipeline||''}" data-step-key="${t.step_key||''}" data-shift-date="${newDateShift}" data-orig-due="${t.due_date||''}" data-locked="${isLocked?'1':''}" style="padding:5px 6px;text-align:center;font-size:11px;font-family:monospace;color:${isLocked?'#999':(isLate?'#e65100':'#2e7d32')};font-weight:${isLocked?400:700}">${newDateShift}</td>
           </tr>`;
         }).join('')}</tbody>
       </table>
@@ -15330,6 +15368,65 @@ window._devHandleTimingChange = function(projectId, taskId, deltaDays, completio
       }
     }},
   ], { wide: true });
+
+  // 隨 mode 切換即時重算「新日期」預覽
+  setTimeout(() => {
+    const _basePreview = completionDate || _localToday();
+    // 先算 reflow 用的 dateByKey(保留此專案 expected_date 間隔)
+    const _buildReflowMap = () => {
+      const result = {};
+      const pls = [...new Set(laterTasks.map(t => t.pipeline).filter(Boolean))];
+      for (const pl of pls) {
+        const downstream = (p.dev_tasks||[])
+          .filter(dt => dt.pipeline === pl && dt.step_group === 'main' && (dt.order_num||0) > (task.order_num||0))
+          .sort((a,b) => (a.order_num||0) - (b.order_num||0));
+        let prevExpected = task.expected_date || task.due_date;
+        let prevNewDate = _basePreview;
+        const map = {};
+        for (const dt of downstream) {
+          const gap = (prevExpected && dt.expected_date)
+            ? Math.max(0, _workdaysDiff(prevExpected, dt.expected_date))
+            : 1;
+          const newD = _shiftWorkdays(prevNewDate, gap);
+          map[dt.step_key] = newD;
+          prevExpected = dt.expected_date || prevExpected;
+          prevNewDate = newD;
+        }
+        result[pl] = map;
+      }
+      return result;
+    };
+    const _applyPreview = () => {
+      const mode = document.querySelector('input[name="dt-mode"]:checked')?.value || 'shift';
+      const reflowMap = mode === 'reflow' ? _buildReflowMap() : null;
+      document.querySelectorAll('.dt-newdate').forEach(td => {
+        // 鎖住的(已完成/已取消)永遠不動
+        if (td.dataset.locked === '1') {
+          td.textContent = td.dataset.origDue || '—';
+          td.style.color = '#999';
+          return;
+        }
+        if (mode === 'keep') {
+          td.textContent = td.dataset.origDue || '—';
+          td.style.color = '#999';
+          return;
+        }
+        if (mode === 'reflow') {
+          const pl = td.dataset.pipeline;
+          const sk = td.dataset.stepKey;
+          const d = reflowMap?.[pl]?.[sk] || td.dataset.shiftDate;
+          td.textContent = d;
+          td.style.color = isLate ? '#e65100' : '#2e7d32';
+          return;
+        }
+        // shift
+        td.textContent = td.dataset.shiftDate || '—';
+        td.style.color = isLate ? '#e65100' : '#2e7d32';
+      });
+    };
+    document.querySelectorAll('input[name="dt-mode"]').forEach(r => r.addEventListener('change', _applyPreview));
+    _applyPreview();
+  }, 80);
 };
 
 // 加品項(支援單筆 or 批次貼上多行)
