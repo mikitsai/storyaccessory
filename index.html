@@ -13418,24 +13418,17 @@ function _renderDevTaskRow(task, project) {
         const _due = task.due_date;
         let _diffChip = '';
         if (_cd) {
-          const _late = _base ? _daysDiff(_base, _cd) : null;   // vs baseline(歸責)
-          const _pushed = (_base && _due) ? _daysDiff(_base, _due) : 0;   // 上游推了幾天
-          const _vsDue = _due ? _daysDiff(_due, _cd) : null;    // vs 當前承諾
-          if (_late !== null && _late > 0) {
-            if (_pushed > 0 && _vsDue !== null && _vsDue <= 0) {
-              // 被推但在承諾內交 → 黃色,非 KPI
-              _diffChip = `<span style="font-size:10px;color:#f57c00;background:#fff8e1;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="原定 ${_base},被上游推至 ${_due},準時交">🔁 被推 ${_late} 天</span>`;
+          // 只看跟 due_date(預定完成日)的差:準時 / 提早 / 延遲
+          // 「被推」的資訊已顯示在副日期「原定 MM/DD +N 天」處,chip 不再重複
+          const _vsDue = _due ? _daysDiff(_due, _cd) : null;
+          if (_vsDue !== null) {
+            if (_vsDue > 0) {
+              _diffChip = `<span style="font-size:10px;color:#c62828;background:#ffebee;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="比預定完成日 ${_due} 晚交">⚠ 延 ${_vsDue} 天</span>`;
+            } else if (_vsDue < 0) {
+              _diffChip = `<span style="font-size:10px;color:#1565c0;background:#e3f2fd;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="比預定完成日 ${_due} 早交">⚡ 提早 ${-_vsDue} 天</span>`;
             } else {
-              // 真的本人晚
-              _diffChip = `<span style="font-size:10px;color:#c62828;background:#ffebee;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="原定 ${_base}">⚠ 延 ${_late} 天</span>`;
+              _diffChip = `<span style="font-size:10px;color:#2e7d32;background:#e8f5e9;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="依 ${_due} 準時交">✓ 準時</span>`;
             }
-          } else if (_vsDue !== null && _vsDue < 0) {
-            // 真的在 due_date 之前就交 → 顯示提早(用 vs due 不用 vs baseline,
-            // 因為 baseline 可能已被 PM 拉前,chip 顯示比 due 早才有意義)
-            _diffChip = `<span style="font-size:10px;color:#1565c0;background:#e3f2fd;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="比承諾日 ${_due} 早交">⚡ 提早 ${-_vsDue} 天</span>`;
-          } else if (_vsDue === 0 || (_late === 0)) {
-            // 完全準時交 → 綠色準時 chip
-            _diffChip = `<span style="font-size:10px;color:#2e7d32;background:#e8f5e9;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600" title="依 ${_due||_base} 準時交">✓ 準時</span>`;
           }
           // 「花 N 天」= 實際耗時(前一個 main 任務的 completed_at → 本任務 completed_at,工作天)
           const _mains = (project?.dev_tasks||[])
