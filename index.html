@@ -13256,6 +13256,7 @@ function _renderDevDetail(id) {
         <button class="btn btn-sm btn-outline" onclick="window._devShowAllDateLog('${p.id}')" style="background:#f3e5f5;color:#6a1b9a" title="看全專案每筆任務的日期變動歷程">📜 日期變動總覽</button>
         <button class="btn btn-sm btn-outline" onclick="window._devUndoBatch('${p.id}')" style="background:#fce4ec;color:#c2185b" title="還原最近一批日期變更">⟲ 復原最近變更</button>
         <button class="btn btn-sm btn-outline" onclick="window._devReflowDates('${p.id}')" style="background:#fff3e0;color:#e65100" title="從某個日期起,未完成任務依模板工作天重排,再手動微調">⚙ 重排未完成日期</button>
+        <button class="btn btn-sm btn-outline" onclick="window._devResetDuesToExpected('${p.id}')" style="background:#e8f5e9;color:#2e7d32" title="把所有未完成任務的 due_date 重置回 expected_date(原始排程)">🔄 復原排程</button>
         <button class="btn btn-sm btn-outline" onclick="window._devRebuildCalendar('${p.id}')" style="background:#e3f2fd;color:#1565c0">🔄 重建行事曆</button>
         <button class="btn btn-sm" style="background:#ffebee;color:#c62828" onclick="window._devDeleteProject('${p.id}')">🗑 刪除專案</button>
       </div>
@@ -13898,10 +13899,25 @@ function _devOpenReviewModal(project, task) {
     return step?.stage === curStage;
   }).sort((a,b) => (a.order_num||0) - (b.order_num||0));
 
+  const _epRv = effectiveProfile() || {};
+  const _canEditRvDate = (project.pm_id === state.user?.id)
+    || _epRv.role === 'admin'
+    || _epRv.email === 'cailing0516@gmail.com'
+    || state.user?.email === 'cailing0516@gmail.com';
+  const _todayRv = _localToday();
+  const _dateInput = _canEditRvDate
+    ? `<input type="date" id="dev-review-done-date" class="form-control" value="${_todayRv}" max="${_todayRv}" style="max-width:180px">
+       <div style="font-size:11px;color:var(--muted);margin-top:4px">補登歷史資料請改成當天真正完成日</div>`
+    : `<input type="date" id="dev-review-done-date" class="form-control" value="${_todayRv}" readonly style="max-width:180px;background:#f5f5f5;cursor:not-allowed">
+       <div style="font-size:11px;color:var(--muted);margin-top:4px">只能用今天當完成日。要補登歷史日期請找 PM / 主管。</div>`;
   showModal(`📋 ${task.step_name} · 品項審查`, `
     <div style="font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.6">
       逐個勾選品項審查結果 · 未通過的會 revision +1,系統記錄校正歷程<br>
       🎯 這個步驟本身仍會標記完成,但未通過的品項會標紅提示重做
+    </div>
+    <div style="margin-bottom:12px;padding:10px 12px;background:#f0f7ff;border-radius:6px;border-left:3px solid #1976d2">
+      <div style="font-size:12px;font-weight:700;color:#1976d2;margin-bottom:6px">📅 審查完成日期</div>
+      ${_dateInput}
     </div>
     <div id="dev-review-list" style="display:grid;gap:10px">
       ${activeVariants.map(v => `<div data-vid="${v.id}" style="padding:10px 12px;border:1px solid var(--border);border-radius:8px">
@@ -13963,6 +13979,9 @@ function _devOpenReviewModal(project, task) {
       const rejected = results.filter(r => r.decision === 'reject');
       const missing = rejected.filter(r => !r.reason);
       if (missing.length) { showToast('未通過的品項必須填校正原因','error'); return; }
+      // 審查完成日期(PM 可往前補,一般人鎖今天)
+      const completionDate = (document.getElementById('dev-review-done-date')?.value || _localToday()).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(completionDate)) { showToast('完成日期格式不對','error'); return; }
       // 退回重做參數
       const rerunMode = document.querySelector('input[name="dev-rerun-mode"]:checked')?.value || 'append';
       const rerunDays = parseInt(document.getElementById('dev-rerun-days')?.value) || 5;
@@ -13972,6 +13991,7 @@ function _devOpenReviewModal(project, task) {
         rerunTasks: (effectiveMode === 'reset') ? rerunCandidates : [],
         appendTasks: (effectiveMode === 'append') ? rerunCandidates : [],
         rerunDays,
+        completionDate,
       });
       closeModal();
     }},
@@ -13991,7 +14011,9 @@ async function _devFinalizeTaskComplete(projectId, taskId, reviewResults, opts =
   const task = p?.dev_tasks?.find(t => t.id === taskId);
   if (!p || !task) return;
   const today = _localToday();
-  const now = new Date().toISOString();
+  // 完成日期:若 opts 有帶 completionDate 用之(審查 modal 允許 PM 補登),否則用今天
+  const completionDate = opts?.completionDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.completionDate) ? opts.completionDate : today;
+  const now = new Date(completionDate + 'T12:00:00').toISOString();
 
   // 標記任務完成
   const upd = { status:'完成', completed_at: now, completed_by: state.user?.id||null };
@@ -16267,6 +16289,34 @@ window._devUndoBatch = async function(projectId) {
       renderApp();
     }}
   ], { width: '640px' });
+};
+
+// 復原排程:把所有未完成 main 任務的 due_date 重置回 expected_date
+window._devResetDuesToExpected = async function(projectId) {
+  const p = (state.data.dev||[]).find(x => x.id === projectId);
+  if (!p) return;
+  const targets = (p.dev_tasks||[]).filter(t =>
+    t.step_group === 'main' &&
+    t.status !== '完成' && t.status !== '取消' &&
+    t.expected_date && t.due_date && t.due_date !== t.expected_date
+  );
+  if (!targets.length) { showToast('沒有被推離原始排程的未完成任務','info'); return; }
+  const maxPushed = targets.reduce((m,t) => Math.max(m, Math.abs(_workdaysDiff(t.expected_date, t.due_date))), 0);
+  if (!confirm(`將把「${p.name}」裡 ${targets.length} 筆未完成任務的 due_date 復原成 expected_date。\n\n(目前最大被推 ${maxPushed} 工作天)\n\n已完成任務不會動,也可以從「⚡ PM 處理」補跑決策。繼續?`)) return;
+  let ok = 0;
+  for (const t of targets) {
+    try {
+      await _devApplyDateChange(t.id, t.due_date, t.expected_date, {
+        source: 'reset',
+        reason: `復原排程:due_date 重置回 expected_date`,
+      });
+      ok++;
+    } catch(e) { console.warn('[reset due]', e); }
+  }
+  showToast(`✓ 已復原 ${ok} 筆任務的排程`);
+  await loadDev();
+  try { await loadCalendarEvents?.(); } catch(e) {}
+  renderApp();
 };
 
 window._devReflowDates = async function(projectId) {
