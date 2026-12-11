@@ -12749,6 +12749,27 @@ function _computeDevProjectStages(project, mainTasks, pipelines) {
       : (gateTasks.length === 0
           ? nonCancel.every(t => t.status === '完成')
           : gateTasks.every(t => t.status === '完成'));
+    // ─── 階段耗時統計:預期 vs 實際工作天 ───
+    // 預期 = 階段內最早 expected_date → 最晚 expected_date 的工作天 span
+    // 實際 = 階段內最早 expected_date → 最晚 completed_at 的工作天 span(未全完成以今天為 proxy)
+    const exps = nonCancel.map(t => t.expected_date).filter(Boolean).sort();
+    const startExp = exps[0] || null;
+    const endExp   = exps[exps.length-1] || null;
+    let expectedDays = 0;
+    if (startExp && endExp) {
+      try { expectedDays = Math.abs(_workdaysDiff(startExp, endExp)) + 1; } catch(e){}
+    }
+    const doneTasks = nonCancel.filter(t => t.status==='完成' && t.completed_at);
+    const allDoneInStage = total > 0 && doneTasks.length === total;
+    const doneDates = doneTasks.map(t => t.completed_at.slice(0,10)).sort();
+    const latestDone = doneDates.length ? doneDates[doneDates.length-1] : null;
+    let actualDays = null;
+    if (startExp && doneTasks.length > 0) {
+      const endRef = allDoneInStage ? latestDone : _localToday();
+      try { actualDays = Math.abs(_workdaysDiff(startExp, endRef)) + 1; } catch(e){}
+    }
+    const stageDelayDays = (expectedDays && actualDays != null) ? (actualDays - expectedDays) : null;
+    const stageInProgress = done > 0 && !allDoneInStage;
     return {
       stageKey: st.key, label: st.label, gate: st.gate, color: st.color,
       taskCount: total, doneCount: done,
@@ -12757,6 +12778,7 @@ function _computeDevProjectStages(project, mainTasks, pipelines) {
       gateTasks, gatePassed, gateReady,
       isSkipped, noTasks,
       stageTaskCount: stageTasks.length,  // 含被略過的總數,用於判斷「全被略」
+      expectedDays, actualDays, stageDelayDays, stageInProgress, allDoneInStage,
     };
   });
   // 當前階段 = 第一個閘門未通過的階段
@@ -12795,11 +12817,32 @@ function _buildDevProjectStageBar(project, mainTasks, pipelines) {
       return `<button onclick="window._devToggleStageSkip('${project.id}','${s.stageKey}',true)"
         style="margin-top:4px;padding:2px 8px;font-size:10px;background:#fff;color:#888;border:1px dashed #ccc;border-radius:4px;cursor:pointer" title="此專案不需要此階段">✗ 不需要</button>`;
     })();
+    // 階段耗時 chip:預期 vs 實際工作天
+    const _mkTimeChip = () => {
+      if (!s.expectedDays) return '';
+      const expStr = `預期 ${s.expectedDays} 天`;
+      let actPart = '';
+      let delayChip = '';
+      if (s.actualDays == null) {
+        actPart = ' / —';
+      } else {
+        const inprog = s.stageInProgress;
+        actPart = ` / 實際 ${s.actualDays} 天` + (inprog ? '(進行中)' : '');
+        if (s.stageDelayDays > 0) {
+          delayChip = `<div style="font-size:10px;color:#c62828;background:#ffebee;padding:1px 6px;border-radius:8px;margin-top:3px;display:inline-block;font-weight:700">延 ${s.stageDelayDays} 天</div>`;
+        } else if (s.stageDelayDays < 0) {
+          delayChip = `<div style="font-size:10px;color:#1565c0;background:#e3f2fd;padding:1px 6px;border-radius:8px;margin-top:3px;display:inline-block;font-weight:700">⚡ 提早 ${-s.stageDelayDays} 天</div>`;
+        } else if (s.allDoneInStage) {
+          delayChip = `<div style="font-size:10px;color:#2e7d32;background:#e8f5e9;padding:1px 6px;border-radius:8px;margin-top:3px;display:inline-block;font-weight:700">✓ 準時</div>`;
+        }
+      }
+      return `<div style="font-size:10px;color:#777;margin-top:4px">⏱ ${expStr}${actPart}</div>${delayChip}`;
+    };
     const subLine = isUserSkipped
       ? `<div style="font-size:11px;color:#888;font-weight:600">✗ 已略過</div>`
       : s.noTasks
         ? `<div style="font-size:11px;color:#ccc">—</div>`
-        : `<div style="font-size:11px;color:var(--muted);margin-bottom:4px">${s.doneCount}/${s.taskCount} · ${s.progress}%</div><div style="font-size:10px;color:#999">🔐 ${s.gate}</div>`;
+        : `<div style="font-size:11px;color:var(--muted);margin-bottom:4px">${s.doneCount}/${s.taskCount} · ${s.progress}%</div><div style="font-size:10px;color:#999">🔐 ${s.gate}</div>${_mkTimeChip()}`;
     return `<div style="flex:1;min-width:140px;border:1.5px solid ${border};background:${bg};border-radius:8px;padding:10px 12px;text-align:center">
       <div style="display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:4px">
         <span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;background:${numBg};color:${numCol};border-radius:50%;font-size:11px;font-weight:700">${mark}</span>
@@ -12810,9 +12853,20 @@ function _buildDevProjectStageBar(project, mainTasks, pipelines) {
       ${skipBtn}
     </div>`;
   }).join('<div style="color:#ddd;font-size:14px;align-self:center">→</div>');
+  // 最耗時階段:實際 - 預期 最大者(只看有實際耗時的)
+  const laggers = stages
+    .filter(s => s.stageDelayDays != null && s.stageDelayDays > 0 && !s.isSkipped && !s.noTasks)
+    .sort((a,b) => b.stageDelayDays - a.stageDelayDays);
+  const topLagger = laggers[0];
+  const summary = topLagger
+    ? `<div style="margin-top:10px;padding:6px 10px;background:#fff8e1;border-radius:6px;font-size:12px;color:#7a5a00"><b>⏱ 目前最耗時階段:${topLagger.label}</b>(實際多 ${topLagger.stageDelayDays} 工作天)</div>`
+    : (stages.some(s => s.actualDays != null && s.stageDelayDays <= 0 && s.allDoneInStage)
+       ? `<div style="margin-top:10px;padding:6px 10px;background:#e8f5e9;border-radius:6px;font-size:12px;color:#2e7d32">✓ 目前沒有延遲階段</div>`
+       : '');
   return `<div class="card" style="margin-bottom:14px;padding:12px">
     <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:10px">📍 專案階段(跨 pipeline 共用)</div>
     <div style="display:flex;gap:6px;align-items:stretch;overflow-x:auto">${chips}</div>
+    ${summary}
   </div>`;
 }
 
@@ -14369,8 +14423,9 @@ async function _devApplyDateChange(taskId, oldDate, newDate, opts = {}) {
   }
   // 相同日期 → 不寫 log、不打 DB,避免重算/重跑時重複累積軌跡
   if ((oldDate || null) === (newDate || null)) return;
+  // 鎖死規則:expected_date(初始完成預計日)一旦建立就不再動,之後所有調整只動 due_date
+  // opts.shiftBaseline 保留但不再實際生效(留在 log 供查詢)
   const upd = { due_date: newDate || null };
-  if (opts.shiftBaseline) upd.expected_date = newDate || null;
   // 寫 log 進 date_change_log(jsonb array)
   try {
     const { data: row } = await db.from('dev_tasks').select('date_change_log').eq('id', taskId).maybeSingle();
