@@ -14203,7 +14203,13 @@ window._devToggleTaskDone = async function(taskId, checked) {
     }
 
     // 詢問實際完成日期(補登記舊資料用)— 預設今天
-    const _ask = await _devAskCompleteDate(task.step_name, today);
+    // 權限:僅 PM / admin / 老闆可改日期,一般人只能用今天
+    const _epD = effectiveProfile() || {};
+    const _canEditDoneDate = (p.pm_id === state.user?.id)
+      || _epD.role === 'admin'
+      || _epD.email === 'cailing0516@gmail.com'
+      || state.user?.email === 'cailing0516@gmail.com';
+    const _ask = await _devAskCompleteDate(task.step_name, today, _canEditDoneDate);
     if (_ask === null) return; // 取消
     const completionDate = _ask; // YYYY-MM-DD
     const completionIso = new Date(completionDate + 'T12:00:00').toISOString();
@@ -14306,20 +14312,28 @@ window._devToggleTaskDone = async function(taskId, checked) {
 // 統一的日期變更寫入 + 軌跡記錄
 // opts = { source, reason, shiftBaseline, inputEl }
 // 詢問「實際完成日期」— 補登記舊資料時用,預設今天
-function _devAskCompleteDate(stepName, defaultDate) {
+// canEdit:false → 只顯示今天唯讀;true → PM / 老闆可往前補登
+function _devAskCompleteDate(stepName, defaultDate, canEdit) {
   return new Promise(resolve => {
     const modalId = `dev-done-date-${Date.now()}`;
+    const dateInput = canEdit
+      ? `<input type="date" id="${modalId}" class="form-control" value="${defaultDate||_localToday()}" max="${_localToday()}">
+         <div style="font-size:11px;color:var(--muted);margin-top:6px">補登歷史資料請改成當天真正完成日</div>`
+      : `<input type="date" id="${modalId}" class="form-control" value="${_localToday()}" readonly style="background:#f5f5f5;cursor:not-allowed">
+         <div style="font-size:11px;color:var(--muted);margin-top:6px">只能用今天當完成日。要補登歷史日期請找 PM / 老闆。</div>`;
     showModal(`✅ 完成 · ${stepName||'任務'}`, `
       <div style="font-size:13px;line-height:1.7;color:var(--muted);margin-bottom:12px">
-        實際完成日期(預設今天,補登歷史資料請改成當天真正完成日)
+        實際完成日期
       </div>
       <div class="form-group" style="margin:0">
         <label>完成日期</label>
-        <input type="date" id="${modalId}" class="form-control" value="${defaultDate||_localToday()}" max="${_localToday()}">
+        ${dateInput}
       </div>
     `, [
       { label:'✓ 確認完成', primary:true, onclick: () => {
-        const v = (document.getElementById(modalId)?.value || '').trim();
+        const v = canEdit
+          ? (document.getElementById(modalId)?.value || '').trim()
+          : _localToday();
         if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { showToast('日期格式不對','error'); return; }
         closeModal();
         resolve(v);
